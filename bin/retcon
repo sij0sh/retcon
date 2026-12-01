@@ -1,3 +1,3 @@
 #!/bin/sh
-# retcon engine CLI (deterministic; used inside synthetic checkpoints).
-exec node --experimental-strip-types --no-warnings "$(dirname "$(readlink -f "$0")")/../src/engine/cli.ts" "$@"
+# retcon CLI (deterministic synthetic memory compiler).
+exec node --experimental-strip-types --no-warnings "$(dirname "$(readlink -f "$0")")/../src/cli.ts" "$@"
