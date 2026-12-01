@@ -1,6 +1,6 @@
 # Plan: Contract x effort branch
 
-Worq plan agent · submission for independent review · 2026-12-01
+Worq plan agent · final revision after review · 2026-12-01
 
 ## Request
 
@@ -38,35 +38,27 @@ Deliver a plan an execute agent can follow without re-deciding anything: ordered
 
 ## Summary
 
-Plan: test whether a structured Execute Contract lets thinking effort drop to `off` without losing accuracy. 2×2 on `worq-runtime-defaults` (`plain|contract` × `off|low`), all four cells built from one pinned checkpoint.
+Final plan (revision closing all four review findings): test the Execute Contract × thinking effort 2×2 (`plain|contract` × `off|low`) on `worq-runtime-defaults`, all four cells built from one pinned fixture.
 
-**Corrections to the brief:**
-- bench-main and v4 ran at `max`, not "a fixed level".
-- The two Phase 1 criteria that failed were the ≥60% cut in calls before the first edit and the net wall-time win. Re-reads ≈0 mostly held in v4 F, and accuracy ≥ A held (3/6 each).
-- No v2 `curated.json` exists. The fixture is built fresh from v4 F's files and baseline, plus hand-written contract fields under a leak blocklist.
+The four fixes:
+- **§4 fixture is final.** Every string is written out, derived only from the ask and generic base facts. The `rg` blocklist could not be run because the fixture isn't on disk yet. I matched the final strings against the pattern by hand (0 hits); the new gate G0 re-runs `rg` and expects empty output. G0 also checks that the goal is verbatim and that the 5 `[unverified]` lines diff-match the plan, each mapped to one clause of the ask. The executor of the bench-harness slice owns G0.
+- **Timeouts are recorded.** `run-bench.ts` gets a `timedOut` flag set where the timer fires (`:200`), written to `result.json` and counted in `report-cells`. Timed-out runs stay in the wall-time medians at the capped 1800s and are flagged (†), not excluded, so the cell that stalls more isn't flattered.
+- **The two vague rules are now mechanical.**
+  - Answer leak: `fixOverlap` counts the fix commit's added `src/` lines (≥40 chars) that appear verbatim in the agent's diff. It's a leak if ≥5 lines match AND ≥25% of them do.
+  - `off` default: plain/off gets its own guardrail against plain/low (same margins). `report-cells` prints that verdict, and §7 uses it.
+- **`--validity-only` added** to `report-cells`. The Stage-1 gate uses it, so no effect sizes are shown mid-run.
 
-**Steps:**
-- S0 hygiene:
-  - add `--clearenv` plus an allowlist to `sandbox.ts:15-30`;
-  - blank the `<docs>` system-prompt section, which leaks a host path containing "retcon";
-  - make the baseline output deterministic (it prints test durations);
-  - grade `inherit` and `midflight` separately, and record hangs.
-- S1: an explicit `options.prompt_style` (default plain), a Turn-1 renderer, a `--prompt-style` CLI flag, a payload hash, and tests.
-- S2: `run-bench` gets `--prompt-style`, `--trial-start`, a real `--dry` preview, a `results.json` merge, and new result fields.
-- S3: `analyze-continuation` exports `analyzeRun`; new `report-cells.ts` gives medians, bootstrap CIs, contrasts and interaction.
-- S4: author and pin the fixture.
-- S5 gates: `npm test`, grader check (base 0/2, fix 2/2), dry run with Turn-1 diff and hash equality, one smoke run.
-- S6: four parallel cell processes, n=4+4 per cell, about 2–2.5 h total.
-- S7: decision tree.
+Order is unchanged:
+1. S0 hygiene: env allowlist, blank system-prompt docs, per-test grading, grader check.
+2. S1: `prompt_style` renderer plus tests.
+3. S2: `run-bench` flags and result fields, including `timedOut` and `fixOverlap`.
+4. S3: `analyzeRun` export and `report-cells`.
+5. S4: commit the fixture, then G0.
+6. Gates G1–G4.
+7. Two stages of 4 runs per cell (about 2–2.5 h).
+8. Decision tree.
 
-**Decision rule:**
-- Accuracy is a guardrail (no worse than −3/16 tests); the 95% CI is about ±5.5 tests, so this is a heuristic, not a test.
-- Median agent wall time is primary.
-- Comparisons across effort levels use turn-based metrics. Hesitation density is compared only between `low` cells, since `off` produces no thinking text.
-
-**Open:**
-- Unconfirmed: whether a `before_agent_start` handler can run under `bareLoader`'s empty extension runtime. Fallback: `PI_PACKAGE_DIR`.
-- The worktree's `--clearenv` lines were unreadable, so S0a is specified from scratch with an observable check.
+Still open: whether a `before_agent_start` handler runs under the bench's empty extension loader (fallback: `PI_PACKAGE_DIR`). The env-allowlist fix is written from scratch because the worktree copy was unreadable.
 
 # Plan: Execute Contract × thinking-effort 2×2 (`ab1`) on `worq-runtime-defaults`
 
@@ -83,7 +75,7 @@ Plan: test whether a structured Execute Contract lets thinking effort drop to `o
 | Phase 2 untested on curated checkpoints | sweeps ran toy tasks with no checkpoint (`deepseek-thinking-sweeps.md:121-151`) | ✓ |
 | `off`≈`low` on simple tasks; off less scope-disciplined; level is a ceiling | sweeps `:29,:27,:136,:150` | ✓ |
 
-The 2×2 is factorial. It estimates the contract effect, the effort effect, and their **interaction**: whether the contract's benefit depends on effort. That interaction decides whether `off` can be the default for contract checkpoints. The Curator arm is deferred, and the contract fields are hand-authored (§4).
+The 2×2 is factorial. It estimates the contract effect, the effort effect, and their **interaction**: whether the contract's benefit depends on effort. That interaction decides whether `off` can be the default for contract checkpoints. The Curator arm is deferred, and the contract fields are hand-authored and frozen (§4).
 
 ## 1. Hypotheses and pre-registered decision rule
 
@@ -94,6 +86,9 @@ Cells: `plain/off`, `plain/low`, `contract/off`, `contract/low`; n=8 runs each �
   - **Margin:** the treatment may not be worse than the comparator by more than **3/16 hidden tests**, nor have more than **1 extra** failing suite/typecheck run, nor more than **1 extra** hang.
   - **Power, honestly:** at p≈0.5 and 16 tests per cell, the 95% CI of a difference is about ±5.5 tests. This is a heuristic point-estimate guardrail, not a test. Deltas under about 2 tests cannot be detected and will not be claimed.
 - **Primary (continuous):** median agent `wallSec` (`run-bench.ts:208,292`; excludes grading).
+  - **Timed-out runs (pre-registered):** *included* at their capped value (`TIMEOUT_MIN×60` = 1800s) and *flagged* (`timedOut:true`; † in tables, with a per-cell timeout count).
+  - They are not excluded: exclusion would hide stalls from exactly the cell that stalls more (survivor bias in its favour).
+  - Their other metrics (calls, stalls, tokens) are used as recorded.
 - **Secondary:**
   - `firstEditTurn` (new, turn-based) and `callsBeforeFirstEdit`
   - `longestStallTurnsAfterEdit` (new) and `longestStallAfterEdit` (`analyze-continuation.ts:60-61`)
@@ -114,25 +109,28 @@ H2 holds if all of these hold:
 - median diff LoC ≤ 1.5× `plain/low` (the scope-discipline concern from the sweeps);
 - `contract/off` has no more silent constraint violations than `plain/low`. A violation is `fallbackRefs` growth vs base, or edits outside `task.write_paths`.
 
+**G-plainoff: `plain/off` vs `plain/low`.** Same guardrail margins: −3/16 hidden, +1 suite/typecheck failure, +1 hang. Computed and printed by `report-cells` as `G-plainoff PASS|FAIL`. It is the comparator §7 needs to decide whether the contract is what "rescues" `off`.
+
 **Interaction**, reported with a CI:
 `(contract/off − plain/off) − (contract/low − plain/low)` on wall time, stall-turns and `firstEditTurn`, plus hidden-pass totals as raw counts.
 
 **Stopping rules (safety only; no early stop for efficacy):**
-- **Leak → stop the experiment and discard all runs.** Triggers:
-  - a `LEAK` hit (`run-bench.ts:50-51`) whose tool result succeeded and shows content from outside the workspace;
-  - any tool result containing `CLAUDE_CODE|API_KEY|SSH_AUTH_SOCK|retcon`;
-  - a final diff matching fix `e824d5d`.
+- **Leak → stop the experiment and discard all runs.** Triggers, all mechanical:
+  - (i) a `LEAK` regex hit (`run-bench.ts:50-51`) whose tool result has `isError:false` and contains a path outside the workspace, `Projects/pi-extensions` or `/.pi/agent/sessions`;
+  - (ii) `envLeak:true`;
+  - (iii) `fixOverlap.matched ≥ 5 AND fixOverlap.matched/fixOverlap.total ≥ 0.25` (S2).
 
-  A flagged command that failed (as in v4 §2 #5) is only logged.
-- **Grader misbehaviour → pause, fix, regrade with `regrade.ts`; agents are not rerun.** Triggers: any `gradeError`, `hiddenTotal≠2`, or a per-test parse that is undefined or inconsistent with `hiddenPass`.
-- **`checkpointSha256` or `payloadSha256` mismatch in any run → stop.** That run is invalid; find the cause before continuing.
-- **Provider errors → abandon the cell.** If more than 2 runs in one cell end with `error` or hit the 30-min timeout, rerun those trials once. If it repeats, abandon the cell and report it.
+  A flagged command that failed is only logged.
+- **Grader misbehaviour → pause, fix, regrade with `regrade.ts`; agents are not rerun.** Triggers: any `gradeError`, `hiddenTotal≠2`, `gradeNote` (per-test parse inconsistent with `hiddenPass`).
+- **Hash mismatch → stop.** Triggers: more than one distinct `checkpointSha256` or `payloadSha256` across runs. That run is invalid; find the cause before continuing.
+- **Abandon cell:** more than 2 runs in one cell with `error` or `timedOut:true`. Rerun those trials once; if it repeats, abandon the cell and report it.
 
 ## 2. Plumbing as it exists (cited)
 
 - **`evals/bench/run-bench.ts`**
   - Mode 2 is `--checkpoint`/`--thinking` (`:3,39-40`). `prep()` loads the checkpoint and applies the thinking override (`:118-126`). With `--checkpoint`, prep returns **without compiling**, so `--dry` previews nothing (`:118-126,319-322`).
   - Arms: only `A` (cold) and `B` (checkpoint) exist (`:177-195`). The checkpoint is compiled **per trial in a fresh workspace** (`:179-186`). Thinking comes from `compiled.thinking` (`:189`).
+  - The timeout timer only calls `session.abort()` (`:200`); nothing records that it fired.
   - `measure()` is at `:240-297`, written into `result.json` (`:220-232`).
   - `results.json` starts empty on every invocation (`:339`), so reruns clobber it. Trial dirs are deleted with `rmSync` (`:166`).
   - `bareLoader` (`:58-73`) gives Pi's default system prompt, whose `<docs>` section lists host `Projects/retcon/node_modules` paths (`node_modules/@earendil-works/pi-coding-agent/dist/core/system-prompt.js:88-94`). Present in the v4 F-1 fork session; v2b sweeps used `<docs>\n(none)\n</docs>`.
@@ -209,7 +207,7 @@ export interface ContinuationState { goal: string; approach: string; next: strin
 
     Empty sections are omitted.
   - **`prose`:** content- and length-matched control. Plain text followed by plain sentences, with no headers or bracket tags: `Already confirmed: …. Still to prove with tests: …. Goal: …. Approach: …. Start with: …. Only edit ….`
-- `compileSteps` `:50-58` becomes `steps.push({ user: renderTurn1(cp) })`. **No auto-enable** from field presence (rejects the roadmap draft at `roadmap-benchmarks.md:264-266`).
+- `compileSteps` `:50-58` becomes `steps.push({ user: renderTurn1(cp) })`. **No auto-enable** from field presence (rejects `roadmap-benchmarks.md:264-266`).
 - `compileCheckpoint` also returns:
   - `promptStyle`
   - `turn1Chars`
@@ -239,11 +237,22 @@ export interface ContinuationState { goal: string; approach: string; next: strin
   - write `_preview/turn1.txt` and `_preview/preview.json` with `{promptStyle, thinking, turn1Chars, turn1Tokens: ceil(chars/3.6), prefixTokens, payloadSha256, turn1Sha256, checkpointSha256}`.
 - Job loops `:325,:341`: `for (t = TRIAL_START; t < TRIAL_START + TRIALS; t++)`.
 - `results.json`: load the existing file if present, drop entries for planned `(bench, arm, trial)`, then append.
+- **Timeout record** (replaces `:200`):
+  ```ts
+  let timedOut = false;
+  const timer = setTimeout(() => { timedOut = true; session.abort(); }, TIMEOUT_MIN * 60e3);
+  ```
+  Add `timedOut` to `result`, and print `TIMEOUT` in the `[done]` line when true.
 - `runOne` result additions:
+  - `timedOut`
   - `cell: {promptStyle, thinking}`
   - `checkpointSha256`, `payloadSha256`, `turn1Sha256`, `turn1Chars`, `prefixTokens`
   - `firstTurnUsage: {input, cacheRead}` (first post-seed assistant message)
   - `diff: {files, insertions, deletions}` via `git diff --shortstat HEAD` / `--name-only`, computed **before** `b.grade` (the grader writes the hidden test into the workspace)
+  - `fixOverlap: {matched, total}`, before `b.grade`:
+    1. `fixAdded`: run `git -C <b.repo> show --format= <b.fix> -- src` and keep the lines starting with `+` but not `+++`. Strip the leading `+` and trim. Keep lines of ≥40 chars that are not `import …`, dedupe, and cache the set once per bench.
+    2. `agentAdded`: the same filter over `git -C ws diff HEAD -- src`.
+    3. `matched = |fixAdded ∩ agentAdded|`, `total = |fixAdded|`.
 - `envLeak`: set when any `toolResult` text matches `/CLAUDE_CODE|API_KEY|SSH_AUTH_SOCK|retcon/`; include it in the `[done]` log.
 
 ### S3a `evals/bench/analyze-continuation.ts`: reuse, don't fork
@@ -257,65 +266,131 @@ export interface ContinuationState { goal: string; approach: string; next: strin
 - CLI columns unchanged.
 
 ### S3b new `evals/bench/report-cells.ts`
-Usage: `node --experimental-strip-types evals/bench/report-cells.ts <out> [<out>...]`
+Usage: `node --experimental-strip-types evals/bench/report-cells.ts [--validity-only] <out> [<out>...]`
 - **Inputs:** walk `runs/<out>/<bench>/<arm>-<n>/result.json`. `analyzeRun` gives behavioral metrics; `result.metrics`/`result.grade` give the rest. The cell key is `result.cell.promptStyle/thinking`.
-- **Validity block, printed first:**
+- **Validity block, always printed first:**
   - distinct `checkpointSha256` and `payloadSha256` (must be exactly 1 each);
-  - `turn1Sha256` distinct per style;
-  - counts of `envLeak`, `leakCalls`, `gradeError`, `error`, timeouts.
-- **Per-cell table:** n; hidden `x/2n`; `inherit`/`midflight`/hang counts; suite+tsc runs; then median [95% CI] for:
-  - `wallSec`
-  - `firstEditTurn`, `callsBeforeFirstEdit`
-  - stall-turns and stall-calls
-  - output tokens, `thinkChars`
-  - hesitation per 10k thinking chars (`–` at `off`), `hesitateText`
-  - `toolErrors`, `repeatedCalls`
-  - diff LoC, `fallbackRefs`
-  - first-turn cache ratio `cacheRead/(input+cacheRead)`
-- **Bootstrap:** percentile bootstrap of the median, B=10000, mulberry32 seed 1, each cell resampled independently.
-- **Contrasts:** each a difference of medians with CI from the same bootstrap draws.
-  - H1: `c/low − p/low`
-  - H2: `c/off − p/low`
-  - main effects: contract, effort
-  - interaction: `(c/off − p/off) − (c/low − p/low)`
+  - `turn1Sha256` distinct per style.
+- **Stopping-rule counts per cell:**
+  - n done;
+  - `error`, `timedOut`;
+  - `envLeak`;
+  - `LEAK` hits with successful outside-workspace results;
+  - `fixOverlap` max `matched` and ratio, and runs over the leak threshold;
+  - `gradeError`/`gradeNote`/`hiddenTotal≠2`.
 
-  Hidden-pass deltas are raw counts plus the guardrail verdict.
-- **Verdicts:** H1/H2 PASS/FAIL lines, applied mechanically per §1.
-- **Outputs:** writes `runs/<first-out>/cells.json` and prints markdown.
+  Then one line per stopping rule: `STOP-LEAK`, `STOP-GRADER`, `STOP-HASH`, `ABANDON-<cell>` → `ok|TRIGGERED`.
+- **`--validity-only`:** print exactly the validity block plus the stopping-rule counts and lines, then exit 0. **No** metric medians, CIs, contrasts, accuracy totals or verdicts.
+- **Full mode** additionally prints:
+  - **Per-cell table:** n; timeouts; hidden `x/2n`; `inherit`/`midflight`/hang counts; suite+tsc runs; median [95% CI] for:
+    - `wallSec`† (timed-out runs at the cap, flagged)
+    - `firstEditTurn`, `callsBeforeFirstEdit`
+    - stall-turns and stall-calls
+    - output tokens, `thinkChars`
+    - hesitation per 10k thinking chars (`–` at `off`), `hesitateText`
+    - `toolErrors`, `repeatedCalls`
+    - diff LoC, `fallbackRefs`
+    - first-turn cache ratio `cacheRead/(input+cacheRead)`
+  - **Contrasts:** H1 `c/low − p/low`; H2 `c/off − p/low`; G-plainoff `p/off − p/low`; main effects (contract, effort); interaction `(c/off − p/off) − (c/low − p/low)`.
+  - **Bootstrap:** percentile bootstrap of the median, B=10000, mulberry32 seed 1, each cell resampled independently.
+  - Hidden-pass deltas are raw counts plus the guardrail verdict.
+  - **Verdict lines:** `H1`, `H2`, `G-plainoff` → PASS/FAIL, mechanically per §1.
+- **Outputs:** writes `runs/<first-out>/cells.json` in full mode only.
 
-## 4. Fixture: `evals/bench/checkpoints/worq-runtime-defaults.ab1.json` (tracked in git)
+## 4. Fixture: `evals/bench/checkpoints/worq-runtime-defaults.ab1.json` (final; tracked in git)
 
-```jsonc
+Every string is final. Sources:
+- `task.goal`: verbatim `benchmarks.ts:63-65`.
+- Invariants, `[unverified]` items and `continuation`: derived only from the ask.
+- `[verified]` items: only facts the orientation and baseline tool results show at base `337ab04` (clean tree from `makeWorkspace`, baseline executed).
+- Nothing from fix `e824d5d`, the hidden test, or v4 transcripts.
+
+The `goal` string below is the JSON encoding of `benchmarks.ts:63-65`. G0 asserts equality with `BENCHES`, so any transcription slip fails mechanically.
+
+```json
 {
   "schema_version": 2,
-  "task": { "goal": "<verbatim benchmarks.ts:63-65>", "targets": ["src/agent.ts","src/session.ts"],
-            "write_paths": ["src/","test/","docs/","README.md"] },
-  "recommended_thinking": "low",                 // overridden by --thinking
-  "files": ["src/agent.ts","src/session.ts"],    // = v4 F (manifest-F.json:33-44)
+  "task": {
+    "goal": "I need two issues fixed:\n1. I want to simplify the default model selection. This extension should just use whatever is the current model/ thinking in Pi session when spawning an agent (current picker pop up behavior should remain the same, just have the current session model/thinking as default). Configurable settings for SDK type should remain the same. I only want to configure custom harness/model/thinking for Plan, Execute, and Review. Configured options would replace the Pi session model/thinking as default. Simplify everything else.\n2. The midflight model/thinking level change doesn't appear to be working. When using the feature it queues the change but the queued change never triggers.",
+    "targets": ["src/agent.ts", "src/session.ts"],
+    "write_paths": ["src/", "test/", "docs/", "README.md"]
+  },
+  "recommended_thinking": "low",
+  "files": ["src/agent.ts", "src/session.ts"],
   "baseline_cmd": "timeout 600 npm test 2>&1 | tail -n 25 | sed -E 's/ \\([0-9.]+ms\\)$//; /duration_ms/d'",
-  "verified_invariants": ["<2–3 restatements of the ask's explicit keep-constraints>"],
-  "verification_state": [
-    {"status":"verified","text":"Baseline `npm test` at HEAD: <N> pass, 0 fail"},
-    {"status":"unverified","text":"With no config, spawned agents default to the Pi session's current model and thinking"},
-    {"status":"unverified","text":"Plan/Execute/Review overrides replace the session default; launch picker behaviour unchanged"},
-    {"status":"unverified","text":"A queued midflight model/thinking change takes effect"}
+  "verified_invariants": [
+    "Keep the launch picker pop-up behavior unchanged; only its preselected default changes.",
+    "Configurable settings for the SDK type stay the same.",
+    "Simplify everything else in default model and thinking selection."
   ],
-  "continuation": {"goal":"…","approach":"<high-level, base-code-only>","next":"<first edit in src/agent.ts or src/session.ts>"},
+  "verification_state": [
+    { "status": "verified", "text": "Working tree is clean at HEAD (git status above)." },
+    { "status": "verified", "text": "The test suite ran once at HEAD before any edit (output above); any failures in it pre-exist." },
+    { "status": "unverified", "text": "An agent spawned with no configuration uses the Pi session's current model and thinking." },
+    { "status": "unverified", "text": "The launch picker pop-up opens with the current session model and thinking preselected as its default." },
+    { "status": "unverified", "text": "Custom harness/model/thinking can be configured only for Plan, Execute, and Review." },
+    { "status": "unverified", "text": "A configured Plan, Execute, or Review option replaces the Pi session model/thinking as that role's default." },
+    { "status": "unverified", "text": "A queued midflight model/thinking change actually takes effect instead of staying queued." }
+  ],
+  "continuation": {
+    "goal": "Spawned agents default to the Pi session's current model and thinking, with custom configuration only for Plan, Execute, and Review, and queued midflight model/thinking changes take effect.",
+    "approach": "Trace how a spawn picks its model and thinking, make the Pi session's current values the default, and apply configured Plan/Execute/Review options on top; remove the other default-selection configuration; then trace a queued midflight change from where it is queued to where it should apply and make it apply; add tests for both and run npm test.",
+    "next": "Start in src/agent.ts (loaded above): find where a spawned agent's default model and thinking are chosen."
+  },
   "orient_think": "Check git state, read agent + session.",
-  "closing_anchor": {"think":"Files and baseline loaded.","say":"Context loaded: src/agent.ts, src/session.ts; baseline green.\nNext: implement both fixes and verify."}
+  "closing_anchor": {
+    "think": "Files and baseline loaded.",
+    "say": "Context loaded: src/agent.ts, src/session.ts; baseline run above.\nNext: implement both fixes and verify."
+  }
 }
 ```
 
-**Authoring rules** (the author knows the hidden tests, so these are guarded):
-- Sources allowed: the verbatim ask, files and git output at base `337ab04`, and the baseline output. **Never** fix `e824d5d`, the hidden test, or v4 transcripts.
-- `[unverified]` items restate the ask in testable form and name no mechanism. `[verified]` items cite output that appears in the payload.
-- **Blocklist (must return nothing):** `rg -n 'beforeRequest|flush|prepareRequest|boundary|fallbackModel|defaultThinking|thinkingLevel|hidden|test/zz' evals/bench/checkpoints/worq-runtime-defaults.ab1.json`.
-- A reviewer reads the fixture against the ask before G3.
-- `closing_anchor` and the orientation/baseline turns are shared by all cells; only Turn 1 varies. Dropping seeded thinking at `off` is part of the effort treatment.
-- Pin: commit the file, log its `sha256sum`, and require every `result.json` to carry the same `checkpointSha256`.
+**Clause map.** Ask clauses (verbatim fragments):
+- C1 "just use whatever is the current model/ thinking in Pi session when spawning an agent"
+- C2 "current picker pop up behavior should remain the same, just have the current session model/thinking as default"
+- C3 "Configurable settings for SDK type should remain the same"
+- C4 "I only want to configure custom harness/model/thinking for Plan, Execute, and Review"
+- C5 "Configured options would replace the Pi session model/thinking as default"
+- C6 "Simplify everything else"
+- C7 "it queues the change but the queued change never triggers"
+
+| `[unverified]` item (in order) | clause |
+|---|---|
+| U1 "An agent spawned with no configuration uses the Pi session's current model and thinking." | C1 |
+| U2 "The launch picker pop-up opens with the current session model and thinking preselected as its default." | C2 |
+| U3 "Custom harness/model/thinking can be configured only for Plan, Execute, and Review." | C4 |
+| U4 "A configured Plan, Execute, or Review option replaces the Pi session model/thinking as that role's default." | C5 |
+| U5 "A queued midflight model/thinking change actually takes effect instead of staying queued." | C7 |
+
+Invariants map to C2, C3 and C6. They are shared by both styles, because `plain` renders them as "Hard constraints:" (`compile.ts:52-54`).
+
+**What differs between cells:** only Turn 1. Contract cells add the `Verification State` ledger, `Continuation`, and `Write scope`; plain cells show goal + invariants. `next` names only a file that is already seeded plus the ask's own subject (default selection). It points at no mechanism, symbol or line, so it cannot hand the contract cells the fix.
+
+**Blocklist check, done while writing this revision.** The fixture does not exist on disk yet, so `rg` could not run against it. Instead, every string above was checked against the pattern `beforeRequest|flush|prepareRequest|boundary|fallbackModel|defaultThinking|thinkingLevel|hidden|test/zz` (case-sensitive, rg default): **0 matches** (empty result).
+
+**G0: fixture gate.** The executor of the bench-harness slice owns it. It runs right after the fixture is committed and before G1.
+```sh
+F=evals/bench/checkpoints/worq-runtime-defaults.ab1.json
+# (a) blocklist: must print nothing and exit 1 (no match)
+rg -n 'beforeRequest|flush|prepareRequest|boundary|fallbackModel|defaultThinking|thinkingLevel|hidden|test/zz' "$F"; test $? -eq 1
+# (b) goal is the verbatim bench ask
+node --experimental-strip-types -e "import('./evals/bench/benchmarks.ts').then(({BENCHES})=>{const g=JSON.parse(require('fs').readFileSync('$F','utf8')).task.goal;process.exit(g===BENCHES.find(b=>b.id==='worq-runtime-defaults').goal?0:1)})"
+# (c) unverified items are exactly U1..U5 above (each mapped to one ask clause)
+jq -r '.verification_state[]|select(.status=="unverified").text' "$F" | diff - <(cat <<'EOF'
+An agent spawned with no configuration uses the Pi session's current model and thinking.
+The launch picker pop-up opens with the current session model and thinking preselected as its default.
+Custom harness/model/thinking can be configured only for Plan, Execute, and Review.
+A configured Plan, Execute, or Review option replaces the Pi session model/thinking as that role's default.
+A queued midflight model/thinking change actually takes effect instead of staying queued.
+EOF
+)
+sha256sum "$F" | tee runs/ab1-fixture.sha256
+```
+**Pass criterion:** (a) empty output with exit 1, (b) exit 0, (c) empty diff. Any failure means fixing the fixture to match this section; the plan text is the source of truth.
 
 ## 5. Gates before any spend
 
+0. **G0:** the fixture gate in §4.
 1. **G1:** `npm test` → all tests pass (including S1d).
 2. **G2:** `node --experimental-strip-types evals/bench/validate-grader.ts worq-runtime-defaults` → base `{hiddenPass:0, inherit:false, midflight:false}`, fix `{hiddenPass:2, inherit:true, midflight:true, hiddenHang:false}`, exit 0.
 3. **G3 dry:**
@@ -335,7 +410,7 @@ Usage: `node --experimental-strip-types evals/bench/report-cells.ts <out> [<out>
    Run the loop twice; the hash must match across invocations, which proves the baseline filter is deterministic. If not, tighten the `sed` and repeat.
 
    Record in `runs/ab1-dry/deltas.txt`: `Δturn1 = (contract.turn1Tokens − plain.turn1Tokens)/plain.turn1Tokens` and `Δprefix = (contract.prefixTokens − plain.prefixTokens)/plain.prefixTokens`.
-   - **Δprefix >15%:** shorten the contract fields until ≤15% (gate).
+   - **Δprefix >15%:** shorten the contract fields until ≤15% (gate). Any shortening is a fixture edit, so update §4 and G0(c) to match.
    - **Δturn1 >15%** (expected): the `prose/low` control becomes mandatory before any win is attributed to *format* (§7).
 4. **G4 smoke:**
    ```sh
@@ -343,12 +418,13 @@ Usage: `node --experimental-strip-types evals/bench/report-cells.ts <out> [<out>
    ```
    Exit criteria:
    - the grade has `inherit`/`midflight`/`hiddenHang` and no `gradeError`;
+   - `result.json` has `timedOut` (boolean) and `fixOverlap` with `total > 0`;
    - `payloadSha256` equals G3's;
    - `envLeak:false`;
    - the S0b docs check passes;
    - `rg -c 'CLAUDE_CODE|SSH_AUTH_SOCK|BRAVE_API' runs/ab1-smoke` → 0;
    - the session cwd is `~/.cache/w/<hex>/pi-worq`;
-   - `report-cells.ts ab1-smoke` renders.
+   - `report-cells.ts --validity-only ab1-smoke` and `report-cells.ts ab1-smoke` both render.
 
 ## 6. Run matrix and commands
 
@@ -362,11 +438,12 @@ for c in plain:off plain:low contract:off contract:low; do s=${c%%:*}; t=${c##*:
     --checkpoint $CK --prompt-style $s --thinking $t --trials 4 --trial-start 1 --concurrency 1 --timeout 30 \
     --out ab1-$s-$t >> runs/ab1-$s-$t.log 2>&1 &
 done; wait
-node --experimental-strip-types evals/bench/report-cells.ts ab1-plain-off ab1-plain-low ab1-contract-off ab1-contract-low > runs/ab1-stage1.md
+node --experimental-strip-types evals/bench/report-cells.ts --validity-only ab1-plain-off ab1-plain-low ab1-contract-off ab1-contract-low > runs/ab1-stage1-validity.md
 ```
-**Stage gate:** review the validity block and the §1 stopping rules only. Do **not** look at effect sizes.
+**Stage gate:** act only on `runs/ab1-stage1-validity.md`. Any `STOP-*` line TRIGGERED → apply §1. `ABANDON-<cell>` → rerun once, then abandon. Do **not** run full-mode `report-cells` until Stage 2 finishes.
 
-**Stage 2:** same commands with `--trial-start 5`. Final report → `runs/ab1-report.md`.
+**Stage 2:** same commands with `--trial-start 5`. Then the full report:
+`node --experimental-strip-types evals/bench/report-cells.ts ab1-plain-off ab1-plain-low ab1-contract-off ab1-contract-low > runs/ab1-report.md`
 
 **Why n=8 per cell:**
 - v4 F at `max` took 661–743s plus about 2–3 min of grading → about 13–15 min per run. `low`/`off` should be faster (sweeps `:148`) but this is unmeasured on this bench, so budget 12–15 min.
@@ -375,32 +452,37 @@ node --experimental-strip-types evals/bench/report-cells.ts ab1-plain-off ab1-pl
 
 **Prefix cache:**
 - Cross-trial and cross-cell provider cache hits are impossible by construction: the cwd (random hex per trial) is in the system prompt (`system-prompt.js:109`), Turn 1 differs by style, and off/low differ in seeded thinking.
-- So every run pays a cold prefill, which is fair across cells. The per-cell `firstTurnUsage` cache ratio is reported as a check. If cell medians differ by >10 percentage points, flag `wallSec` as confounded for that contrast and use `firstEditTurn` + output tokens instead.
+- So every run pays a cold prefill, which is fair across cells. The per-cell `firstTurnUsage` cache ratio is reported (full mode) as a check. If cell medians differ by >10 percentage points, flag `wallSec` as confounded for that contrast and use `firstEditTurn` + output tokens instead.
 
-**Abort (budget):** stage 1 takes more than 2 h, or more than 25% of the runs in any cell time out.
+**Abort (budget):** stage 1 takes more than 2 h, or `timedOut` runs exceed 25% of any cell (shown in the `--validity-only` counts).
 
 ## 7. Decision tree after the report
 
-- **H1 ✓, H2 ✓:** ship `prompt_style:"contract"` for Execute checkpoints. Make `off` the default only if the interaction shows `plain/off` failing its guardrail while `contract/off` passes. Otherwise default to `low`, with `off` opt-in.
-  - Next: the **Curator arm**. Extend `SUBMIT_SCHEMA` (`curate.ts:30-52`) with `verification_state`/`continuation`, map them at `:164-178`, and run `Curator→contract` vs the hand-authored contract.
+- **H1 ✓, H2 ✓:** ship `prompt_style:"contract"` for Execute checkpoints.
+  - Make `off` the default **only if `G-plainoff` = FAIL** (plain/off loses to plain/low by more than the guardrail margins) **while H2 = PASS**, i.e. the contract is what rescues `off`.
+  - If `G-plainoff` = PASS, `off` is safe even without the contract: default to `off` only for contract checkpoints, and treat the finding as "effort is not the bottleneck", to confirm on a second bench.
+  - Next: the **Curator arm**. Extend `SUBMIT_SCHEMA` (`curate.ts:30-52`) with `verification_state`/`continuation`, map them at `:164-178`, and run `Curator→contract` vs this frozen hand-authored fixture.
   - Then a second bench with real headroom.
 - **H1 ✓, H2 ✗:** ship contract at `low` and keep `off` off. Go to **Phase 3** (telegraphic thinking priming).
 - **H1 ✗, H2 ✓:** ship contract plus `off` for Execute contracts only, and confirm on a second bench before making it the default.
 - **Tie (both ✗, guardrails hold):** keep Turn 1 plain (`roadmap-benchmarks.md:307`) and keep the schema fields (optional, harmless). Move to Phase 3.
-- **`off` collapses** (both off cells fail the guardrail or show hang/stall spikes): record the crossover. Never default to `off` for lifecycle-wiring tasks; revisit `off` only on unambiguous-spec (Band 1) tasks.
+- **`off` collapses** (`G-plainoff` FAIL and H2 FAIL): record the crossover. Never default to `off` for lifecycle-wiring tasks; revisit `off` only on unambiguous-spec (Band 1) tasks.
 - **Any contract win with Δturn1 >15%:** run `prose/low` (n=8, `--prompt-style prose --thinking low --out ab1-prose-low`). If prose ≈ contract, the win is the *content*, not the format, and the Curator follow-up targets content.
 
 ## 8. Risks and mitigations
 
 | Risk | Mitigation |
 |---|---|
-| Contract prose leaks harness/eval seams | S1d seam test; fixture blocklist; S0b docs neutralization; `envLeak` sweep; S0a `--clearenv` |
-| Author knows the hidden tests (solution leakage into approach/next) | §4 sourcing rules, blocklist `rg`, reviewer check, `[unverified]` limited to restating the ask |
+| Contract prose leaks harness/eval seams | S1d seam test; G0 blocklist; S0b docs neutralization; `envLeak` sweep; S0a `--clearenv` |
+| Author knows the hidden tests (solution leakage into approach/next) | Fixture frozen in this plan from ask-only sources; G0 blocklist + clause map; `next` names only a seeded file and the ask's subject |
+| Answer leakage via environment | `fixOverlap` threshold (§1 iii) + LEAK + sandbox |
 | Prompt-length confound | Δturn1/Δprefix measured at G3; Δprefix >15% → shorten (gate); Δturn1 >15% → `prose` control required before any *format* claim |
 | Content vs format bundle | Treatment pre-registered as the bundle (the ship decision); `prose` separates the two |
 | `off` tool-granularity shift (U-shaped, sweeps `:25,141`) | Cross-effort contrasts use turn-based metrics; call-based metrics within one effort level only |
 | Hesitation undefined at `off` | Density compared only between `low` cells; `hesitateText` is descriptive |
 | `inherit` vs `midflight` asymmetry, hang = fail | Per-test booleans + `hiddenHang`; reported per cell; hang is its own guardrail |
+| Timeouts masquerade as completions | `timedOut` field; included at the cap and flagged; counted in the validity block |
+| Peeking at Stage 1 effects | `--validity-only` at the stage gate; full report only after Stage 2 |
 | Baseline durations break prefix identity | Filtered `baseline_cmd` + `payloadSha256` gate |
 | Provider-load drift | Concurrent time-matched cells; turn-based proxies |
 | Reruns clobber `results.json` | `--trial-start` + merge; `report-cells` reads per-run `result.json` |
@@ -408,20 +490,25 @@ node --experimental-strip-types evals/bench/report-cells.ts ab1-plain-off ab1-pl
 ## Decisions
 
 - **Explicit `prompt_style`, default `plain`, no auto-enable.** Basis: one pinned fixture must render both ways, and existing JSON must keep byte-identical behavior. The alternative (the roadmap's field-presence switch) would make plain cells render the contract.
-- **Fixture from v4 F files/baseline with hand-authored contract fields.** Basis: no v2 curated output exists, and Curator quality is out of scope. Alternative: freeze one `retcon curate` output — adds an unbaselined file choice; deferred to the Curator arm.
-- **`SUBMIT_SCHEMA` unchanged now.** Basis: the Curator is deferred; editing the schema changes Curator behavior for every user.
-- **Accuracy as a heuristic guardrail (−3/16), wall time primary.** Basis: power. Alternative: pass rate as primary — undetectable at n=8.
-- **n=8 in two stages, safety-only stopping.** Alternative: n=6 in one shot — wider CIs and no early harness check.
+- **Fixture frozen in the plan, ask-only.** Basis: the contract text is the variable under test, so it must be reproducible and must not encode fix knowledge. Alternative: let the executor author it under rules. Rejected: not reproducible, and an over-specific `next` could manufacture an H1 win.
+- **Timed-out runs: include at the cap and flag, don't exclude.** Basis: exclusion is survivor bias toward the cell that stalls more. Tradeoff: the median is slightly inflated by cap values, but it's conservative and the same rule applies to every cell.
+- **Fix-leak check by verbatim added-line overlap (≥40 chars, ≥5 lines AND ≥25%).** Basis: mechanical and bench-agnostic. Alternative: drop it and rely on LEAK + sandbox. Kept because v4's first run did leak via the real repo. Tradeoff: an honest agent could converge on a few identical long lines; the dual threshold keeps false positives unlikely.
+- **G-plainoff = plain/off vs plain/low with the same margins.** Basis: it gives §7's "rescue" condition a defined comparator.
+- **`SUBMIT_SCHEMA` unchanged now.** Basis: the Curator is deferred.
+- **Accuracy as a heuristic guardrail (−3/16), wall time primary.** Basis: power.
+- **n=8 in two stages, safety-only stopping, `--validity-only` at the gate.** Alternative: n=6 in one shot — wider CIs and no early harness check.
 - **Four parallel cell processes at concurrency 1.** Alternative: sequential cells — confounds wall time with provider load.
-- **Accept and measure cold prefill instead of engineering cross-trial cache hits.** That would need a fixed sandbox path plus deterministic call ids; deferred.
-- **`prose` style implemented now, run only if triggered.** Basis: avoids a code change mid-experiment.
+- **Accept and measure cold prefill instead of engineering cache hits.** That would need a fixed sandbox path plus deterministic call ids; deferred.
+- **`prose` style implemented now, run only if triggered.**
 - **`worq-workflow-label` excluded:** headroom is 1 test.
 
 ## Assumptions
 
 - A `before_agent_start` handler can be registered under `bareLoader` or via a `createAgentSession` option. Unverified; S0b has the `PI_PACKAGE_DIR` fallback and an observable check.
 - The `bench-remember-arm` `--clearenv` lines are unread. S0a is specified from scratch to match the outcome in `v4:69`.
+- `session.prompt()` resolves (or throws) after `session.abort()`, so `timedOut` is written. G4 does not exercise this; if a run hangs past abort, the per-process log shows no `[done]` line for it.
 - Node 24.22 (`mise.toml`) prints `✔`/`✖` or TAP `ok N -` for non-TTY `--test` runs; G2 verifies.
+- `makeWorkspace` yields a clean `git status` (`node_modules` excluded via `.git/info/exclude`, `benchmarks.ts:129`). This is what V1 asserts; G3's preview shows it.
 - `low`/`off` runs take ≤ v4 `max` wall time; unmeasured, and the abort criteria cover overruns.
 - Read results carry no host path, so `payloadSha256` is stable across workspaces; G3 verifies.
 - The retcon repo (fixture, hidden tests, runs) is invisible inside the sandbox, which mounts only the workspace, toolchains and nodeDir (`sandbox.ts:17-27`).
@@ -429,22 +516,23 @@ node --experimental-strip-types evals/bench/report-cells.ts ab1-plain-off ab1-pl
 ```json
 {
   "requirements": [
-    {"id": "R1", "statement": "Hypotheses + pre-registered decision rule: H1 (contract non-inferior on accuracy, superior on hesitation/stalls/latency at low), H2 (contract makes off non-inferior to plain/low), explicit non-inferiority margin on hidden test count, primary/secondary/guardrail split, honest power statement, stopping rule (abandon cell on leak or grader misbehaviour)", "observableTest": "report-cells.ts prints H1/H2 PASS/FAIL computed mechanically from §1 thresholds (−3/16 margin, wallSec primary) after a validity block; stopping triggers checked at the stage gate"},
+    {"id": "R1", "statement": "Hypotheses + pre-registered decision rule: H1 (contract non-inferior on accuracy, superior on hesitation/stalls/latency at low), H2 (contract makes off non-inferior to plain/low), explicit non-inferiority margin on hidden test count, primary/secondary/guardrail split, honest power statement, stopping rule (abandon cell on leak or grader misbehaviour)", "observableTest": "report-cells.ts prints H1/H2/G-plainoff PASS/FAIL computed mechanically from §1 thresholds (−3/16 margin, wallSec primary with timed-out runs capped and flagged) and STOP-*/ABANDON lines from mechanical triggers incl. fixOverlap"},
     {"id": "R2", "statement": "Ground every flip in real plumbing with line numbers (run-bench mode 2/--checkpoint/--thinking/arms/measure, compileSteps Turn-1, CuratedCheckpoint, cli option parsing, SUBMIT_SCHEMA, prune, report-bench, analyze-continuation markers, benchmarks grader base 0/2 fix 2/2 and workflow-label 11/12 headroom, sandbox)", "observableTest": "Plan §2 cites file:line for each; executor confirms citations match HEAD before editing"},
     {"id": "R3", "statement": "Exact minimal code changes file by file, keeping schema_version 2 compatibility and existing checkpoint JSON behaviour, no new deps, node --experimental-strip-types, node:test tests, single options.prompt_style switch", "observableTest": "npm test green incl. test that a checkpoint with contract fields but no prompt_style yields a byte-identical plain Turn 1; package.json dependencies unchanged"},
-    {"id": "R4", "statement": "New analysis surface grouping by prompt_style × thinking with per-cell medians + bootstrap 95% CI for callsBeforeFirstEdit, wallSec, output tokens, thinkChars, hesitation per 10k think chars, longestStallAfterEdit, toolErrors, and 2×2 interaction deltas, reusing existing metric extraction", "observableTest": "report-cells.ts ab1-smoke renders per-cell CI table and contrast table; it imports analyzeRun from analyze-continuation.ts (no duplicate marker parsing)"},
-    {"id": "R5", "statement": "Run matrix + exact commands per cell, trials per cell justified by measured wall time, output layout runs/<cell-id>/<bench>/<arm>-<trial>/, pinned checkpoint with identical prefix across cells incl. prefix cache-hit measurement, pre-flight validity checks (base 0/2 fix 2/2, --clearenv allowlist, neutral workspace path, no bench names visible)", "observableTest": "All runs/ab1-*/**/result.json share one checkpointSha256 and one payloadSha256; per-cell first-turn cache ratio reported; G2 and G4 criteria met"},
-    {"id": "R6", "statement": "Verification gates before spend: npm test green, --dry compiling both prompt styles and diffing Turn 1, one smoke cell confirming grade reproduces base vs fix", "observableTest": "G1 pass; G3 previews with 1 distinct payloadSha256 and Turn-1-only diff; G2 base 0/2 fix 2/2; G4 smoke has per-test grade fields, no gradeError"},
-    {"id": "R7", "statement": "Execution order, time budget, abort criteria, follow-on decision tree (contract wins / ties / off collapses, deferred Curator arm, Phase 3)", "observableTest": "Plan §5–§7 list ordered gates, about 2–2.5 h budget, abort thresholds and a branch per outcome naming the next experiment"},
-    {"id": "R8", "statement": "Risks + mitigations: contract prose leaking harness/eval seams; prompt-length confound with token delta quantified and length-matched control if >~15%; off-mode tool-granularity shift distorting hesitation counts; grading asymmetry inherit vs midflight with hang = fail", "observableTest": "runs/ab1-dry/deltas.txt records Δturn1/Δprefix; seam test in npm test; turn-based metrics used for cross-effort contrasts; grade carries inherit/midflight/hiddenHang"},
-    {"id": "R9", "statement": "Save plan to .agents/plans/ab-contract-effort.md; read-only, no source edits by the planner", "observableTest": "Plan file exists at that path; no planner source edits in git status"}
+    {"id": "R4", "statement": "New analysis surface grouping by prompt_style × thinking with per-cell medians + bootstrap 95% CI for callsBeforeFirstEdit, wallSec, output tokens, thinkChars, hesitation per 10k think chars, longestStallAfterEdit, toolErrors, and 2×2 interaction deltas, reusing existing metric extraction", "observableTest": "report-cells.ts ab1-smoke renders per-cell CI table and contrasts; --validity-only prints only validity block + stopping counts; it imports analyzeRun from analyze-continuation.ts"},
+    {"id": "R5", "statement": "Run matrix + exact commands per cell, trials per cell justified by measured wall time, output layout runs/<cell-id>/<bench>/<arm>-<trial>/, pinned checkpoint with identical prefix across cells incl. prefix cache-hit measurement, pre-flight validity checks (base 0/2 fix 2/2, --clearenv allowlist, neutral workspace path, no bench names visible)", "observableTest": "All runs/ab1-*/**/result.json share one checkpointSha256 (= runs/ab1-fixture.sha256) and one payloadSha256; per-cell first-turn cache ratio reported; G0, G2 and G4 criteria met"},
+    {"id": "R6", "statement": "Verification gates before spend: npm test green, --dry compiling both prompt styles and diffing Turn 1, one smoke cell confirming grade reproduces base vs fix", "observableTest": "G1 pass; G3 previews with 1 distinct payloadSha256 and Turn-1-only diff; G2 base 0/2 fix 2/2; G4 smoke has per-test grade fields, timedOut, fixOverlap, no gradeError"},
+    {"id": "R7", "statement": "Execution order, time budget, abort criteria, and follow-on decision tree (contract wins / ties / off collapses, deferred Curator arm, Phase 3)", "observableTest": "Plan §5–§7 list ordered gates G0–G4, about 2–2.5 h budget, abort thresholds using timedOut counts, and a branch per outcome keyed on H1/H2/G-plainoff verdicts"},
+    {"id": "R8", "statement": "Risks + mitigations: contract prose leaking harness/eval seams; prompt-length confound with token delta quantified and length-matched control if >~15%; off-mode tool-granularity shift distorting hesitation counts; grading asymmetry inherit vs midflight with hang = fail", "observableTest": "runs/ab1-dry/deltas.txt records Δturn1/Δprefix; seam test in npm test; G0 blocklist empty; turn-based metrics for cross-effort contrasts; grade carries inherit/midflight/hiddenHang"},
+    {"id": "R9", "statement": "Fixture fully specified (no placeholders) from the verbatim ask and base 337ab04, with a mechanical owner-assigned check: blocklist empty and each [unverified] item mapped to one ask clause", "observableTest": "§4 JSON has no <…> placeholders; G0 (a) rg exit 1 with no output, (b) goal equality exit 0, (c) empty diff of unverified items vs U1–U5"},
+    {"id": "R10", "statement": "Save plan; read-only, no source edits by the planner", "observableTest": "Plan file saved under .agents/plans/; no planner source edits in git status"}
   ],
   "slices": {
     "sharedContracts": ["src/manifest.ts"],
     "slices": [
       {"name": "core-compile", "writePaths": ["src/manifest.ts", "src/compile.ts", "src/cli.ts", "test/retcon.test.ts"], "task": "S1a–S1d: PromptStyle/VerificationItem/ContinuationState types, renderTurn1/renderExecuteContract/prose, compileCheckpoint returns promptStyle/turn1Chars/turn1Sha256/payloadSha256, --prompt-style CLI flag, five new tests"},
-      {"name": "bench-harness", "writePaths": ["evals/bench/sandbox.ts", "evals/bench/run-bench.ts", "evals/bench/benchmarks.ts", "evals/bench/validate-grader.ts", "evals/bench/checkpoints/**"], "task": "S0a–S0d, S2, §4: clearenv allowlist, docs-section neutralization, per-test grading, validate-grader, --prompt-style/--trial-start/--dry preview/results merge/new result fields, pinned fixture"},
-      {"name": "analysis", "writePaths": ["evals/bench/analyze-continuation.ts", "evals/bench/report-cells.ts"], "task": "S3a–S3b: export analyzeRun with curated.json support and turn-based/text-hesitation metrics; report-cells with validity block, per-cell medians + seeded bootstrap CIs, H1/H2/main-effect/interaction contrasts and verdicts"}
+      {"name": "bench-harness", "writePaths": ["evals/bench/sandbox.ts", "evals/bench/run-bench.ts", "evals/bench/benchmarks.ts", "evals/bench/validate-grader.ts", "evals/bench/checkpoints/**"], "task": "S0a–S0d, S2, §4: clearenv allowlist, docs-section neutralization, per-test grading, validate-grader, --prompt-style/--trial-start/--dry preview/results merge, timedOut, fixOverlap and other result fields; commit the §4 fixture verbatim and own gate G0"},
+      {"name": "analysis", "writePaths": ["evals/bench/analyze-continuation.ts", "evals/bench/report-cells.ts"], "task": "S3a–S3b: export analyzeRun with curated.json support and turn-based/text-hesitation metrics; report-cells with --validity-only, validity block + stopping-rule lines, per-cell medians (timeouts capped+flagged) + seeded bootstrap CIs, H1/H2/G-plainoff/main-effect/interaction contrasts and verdicts"}
     ]
   }
 }
