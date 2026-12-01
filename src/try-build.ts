@@ -1,0 +1,14 @@
+import { buildHistory, freshWorkspace, writeSourceAndFork } from "./lib.ts";
+const mod = await import(`./scenarios/${process.argv[2]}.ts`);
+const sc = Object.values(mod).find((v: any) => v?.steps && v?.id) as any;
+const cwd = `${process.cwd()}/runs/_try/${sc.id}/ws`;
+const { rmSync } = await import("node:fs"); rmSync(`${process.cwd()}/runs/_try/${sc.id}`, { recursive: true, force: true });
+freshWorkspace(cwd);
+const start = Date.now() - 3 * 3600e3;
+const h = await buildHistory(cwd, sc.steps, start);
+sc.afterHistory?.(cwd);
+const last = h.messages.at(-1);
+console.log("messages", h.messages.length, "chars", JSON.stringify(h.messages).length);
+console.log("LAST:", last.role, JSON.stringify(last.content).slice(0, 4000));
+const f = writeSourceAndFork(cwd, `${process.cwd()}/runs/_try/${sc.id}/sessions`, h, start);
+console.log(f.source, "\n", f.fork);

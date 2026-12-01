@@ -1,0 +1,8 @@
+{
+  "name": "tallyho",
+  "version": "2.3.1",
+  "private": true,
+  "type": "module",
+  "description": "Order totals, promos and invoicing for the Tallyho storefront.",
+  "scripts": { "test": "node --test \"test/**/*.test.js\"" }
+}
