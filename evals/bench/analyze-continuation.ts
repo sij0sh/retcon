@@ -1,8 +1,9 @@
 // Continuation analysis: how the model behaves right after a synthetic checkpoint (B) vs cold (A).
 // Usage: node --experimental-strip-types src/bench/analyze-continuation.ts <out> [<out>...]  → <out>/continuation.json + stdout table
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-import { ROOT } from "../lib.ts";
+import { join, resolve } from "node:path";
+
+const ROOT = resolve(import.meta.dirname, "../..");
 
 type M = Record<string, any>;
 const outs = process.argv.slice(2).map((o) => join(ROOT, "runs", o));

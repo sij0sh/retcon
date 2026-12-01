@@ -1,6 +1,6 @@
 {
   "name": "retcon",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "private": true,
   "type": "module",
   "description": "Deterministic synthetic memory compiler for coding agent sessions.",
@@ -12,6 +12,7 @@
   },
   "exports": {
     ".": "./src/compile.ts",
+    "./curate": "./src/curate.ts",
     "./prune": "./src/prune.ts",
     "./manifest": "./src/manifest.ts"
   },

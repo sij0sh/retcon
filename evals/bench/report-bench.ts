@@ -1,7 +1,8 @@
 // Aggregate runs/<out>/results.json (real-repo benches) into a markdown A/B table.
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
-import { ROOT } from "../lib.ts";
+import { join, resolve } from "node:path";
+
+const ROOT = resolve(import.meta.dirname, "../..");
 
 const rows = (JSON.parse(readFileSync(join(ROOT, "runs", process.argv[2] ?? "bench", "results.json"), "utf8")) as any[]).filter((r) => r.metrics);
 const by = new Map<string, any[]>();

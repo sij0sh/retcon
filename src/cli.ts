@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { compileCheckpoint, writeForkedSession } from "./compile.ts";
-import type { CheckpointManifest } from "./manifest.ts";
+import { curateCheckpoint } from "./curate.ts";
+import type { CuratedCheckpoint, ThinkingLevel } from "./manifest.ts";
 import {
   approxTokens,
   dropPairs,
@@ -16,7 +17,8 @@ import {
 } from "./prune.ts";
 
 const USAGE = `Usage:
-  retcon compile --cwd <dir> [--manifest <file> | --goal <text> --files a,b] [--baseline <cmd>] [--out-dir <dir>] [--budget <bytes>] [--no-check-leads] [--json]
+  retcon curate --cwd <dir> --goal <text> [--remember <path>] [--out-dir <dir>] [--budget <bytes>] [--compile] [--start] [--json]
+  retcon compile --cwd <dir> [--checkpoint <file> | --goal <text> --files a,b] [--baseline <cmd>] [--thinking off|low|high|max] [--out-dir <dir>] [--json]
   retcon prune <session.jsonl> --cwd <dir> [--out-dir <dir>] [--refresh] [--keep-paths a,b] [--json]
   retcon start --cwd <dir> [same options as compile]`;
 
@@ -28,28 +30,26 @@ const opt = (k: string) => {
 };
 const flag = (k: string) => argv.includes(`--${k}`);
 
-function readManifest(): CheckpointManifest {
-  const file = opt("manifest");
-  if (file) return JSON.parse(readFileSync(file, "utf8")) as CheckpointManifest;
+function readCheckpoint(): CuratedCheckpoint {
+  const file = opt("checkpoint");
+  if (file) return JSON.parse(readFileSync(file, "utf8")) as CuratedCheckpoint;
   if (!process.stdin.isTTY && !opt("goal")) {
-    return JSON.parse(readFileSync(0, "utf8")) as CheckpointManifest;
+    return JSON.parse(readFileSync(0, "utf8")) as CuratedCheckpoint;
   }
   const goal = opt("goal");
-  if (!goal) throw new Error("Supply --manifest <file>, pipe JSON on stdin, or pass --goal <text>");
-  const files = (opt("files") ?? "")
-    .split(",")
-    .map((s) => s.trim())
-    .filter(Boolean)
-    .map((path) => ({ path, reason: "target" }));
+  if (!goal) throw new Error("Supply --checkpoint <file>, pipe JSON on stdin, or pass --goal <text>");
+  const files = (opt("files") ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+  const thinking = (opt("thinking") as ThinkingLevel | undefined) ?? "low";
   return {
-    schema_version: 1,
-    task: { goal, targets: files.map((f) => f.path) },
+    schema_version: 2,
+    task: { goal, targets: files },
+    recommended_thinking: thinking,
     files,
     baseline_cmd: opt("baseline"),
-    options: {
-      maxReadBytes: opt("budget") ? Number(opt("budget")) : undefined,
-      checkLeads: !flag("no-check-leads"),
+    closing_anchor: {
+      say: `Context loaded.\n- Files read: ${files.join(", ") || "(none)"}\n\nTask: ${goal}\nNext: implement and verify.`,
     },
+    options: { maxReadBytes: opt("budget") ? Number(opt("budget")) : undefined },
   };
 }
 
@@ -61,17 +61,47 @@ async function main() {
   const cwd = resolve(opt("cwd") ?? process.cwd());
   const outDir = resolve(opt("out-dir") ?? mkdtempSync(join(tmpdir(), "retcon-")));
 
-  if (cmd === "compile" || cmd === "start") {
-    const manifest = readManifest();
-    if (flag("no-check-leads")) manifest.options = { ...manifest.options, checkLeads: false };
-    if (opt("budget")) manifest.options = { ...manifest.options, maxReadBytes: Number(opt("budget")) };
-    const result = await compileCheckpoint({
+  if (cmd === "curate") {
+    const goal = opt("goal");
+    if (!goal) throw new Error("curate requires --goal <text>");
+    const curated = await curateCheckpoint({
       cwd,
-      manifest,
+      goal,
+      rememberDir: opt("remember"),
+      provider: opt("provider"),
+      model: opt("model"),
+      maxReadBytes: opt("budget") ? Number(opt("budget")) : undefined,
+    });
+    if (!flag("compile") && !flag("start")) {
+      console.log(JSON.stringify(flag("json") ? curated : curated.checkpoint, null, 2));
+      return;
+    }
+    const compiled = await compileCheckpoint({
+      cwd,
+      checkpoint: curated.checkpoint,
       outDir,
       provider: opt("provider"),
       model: opt("model"),
-      thinking: opt("thinking"),
+      thinking: opt("thinking") as ThinkingLevel | undefined,
+    });
+    writeFileSync(join(outDir, "curated.json"), JSON.stringify(curated, null, 2));
+    if (flag("start")) {
+      const child = spawnSync("pi", ["--session", compiled.fork], { cwd, stdio: "inherit" });
+      process.exit(child.status ?? 0);
+    }
+    console.log(flag("json") ? JSON.stringify({ ...compiled, curator: curated.stats }, null, 2) : compiled.fork);
+    return;
+  }
+
+  if (cmd === "compile" || cmd === "start") {
+    const checkpoint = readCheckpoint();
+    const result = await compileCheckpoint({
+      cwd,
+      checkpoint,
+      outDir,
+      provider: opt("provider"),
+      model: opt("model"),
+      thinking: opt("thinking") as ThinkingLevel | undefined,
     });
     if (cmd === "start") {
       const child = spawnSync("pi", ["--session", result.fork], { cwd, stdio: "inherit" });

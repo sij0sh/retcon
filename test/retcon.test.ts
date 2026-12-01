@@ -1,17 +1,12 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
 import { compileCheckpoint } from "../src/compile.ts";
-import {
-  narrowManifest,
-  renderCites,
-  renderShow,
-  selectFiles,
-  type CheckpointManifest,
-} from "../src/manifest.ts";
+import { curateCheckpoint } from "../src/curate.ts";
+import { selectFiles, type CuratedCheckpoint } from "../src/manifest.ts";
 import {
   dropPairs,
   errorRetryIds,
@@ -48,108 +43,27 @@ function makeCall(id: string, name: string, args: Record<string, unknown>, isErr
   ];
 }
 
-test("manifest: narrowManifest filters short/env failures and sorts by kind", () => {
-  const now = Date.now();
-  const m: CheckpointManifest = {
-    schema_version: 1,
-    task: { goal: "Fix cache" },
-    files: [],
-    cites: [
-      {
-        id: "C1",
-        kind: "failure",
-        ref: "r1",
-        ts: now,
-        score: 10,
-        text: "ENOENT: no such file or directory when running npm test in container",
-        evidence: "tool",
-        paths: [],
-      },
-      {
-        id: "C2",
-        kind: "pitfall",
-        ref: "r2",
-        ts: now - 1000,
-        score: 1,
-        text: "too short",
-        evidence: "assistant",
-        paths: [],
-      },
-      {
-        id: "C3",
-        kind: "prior_work",
-        ref: "abcdef1234567890",
-        ts: now - 72 * 3600e3,
-        score: 2,
-        text: "Refactored discount calculation pipeline to separate tax and promo logic cleanly",
-        evidence: "git",
-        paths: ["src/discounts.js"],
-      },
-      {
-        id: "C4",
-        kind: "invariant",
-        ref: "r4",
-        ts: now - 1000,
-        score: 1,
-        text: "Never mutate the shared promo cache object returned by getPromo() in place",
-        evidence: "human",
-        paths: ["src/cache.js"],
-      },
-    ],
-  };
-
-  const narrowed = narrowManifest(m, 6);
-  assert.equal(narrowed.cites?.length, 2);
-  assert.equal(narrowed.cites?.[0].id, "C4");
-  assert.equal(narrowed.cites?.[1].id, "C3");
-});
-
 test("manifest: selectFiles enforces budget, deduplicates, and preserves up to 2 targets", () => {
   const { selected, omitted, bytes } = selectFiles(
     FIXTURE,
     [
-      { path: "src/discounts.js", reason: "target" },
-      { path: "src/discounts.js", reason: "target" },
-      { path: "src/cache.js", reason: "target" },
-      { path: "src/nonexistent.js", reason: "dependency" },
-      { path: "src/invoice.js", reason: "dependency" },
+      "src/discounts.js",
+      "src/discounts.js",
+      "src/cache.js",
+      "src/nonexistent.js",
+      "src/invoice.js",
     ],
-    10, // tiny budget: 2 targets must still be kept, dependency omitted
+    10, // tiny budget: first 2 existing files must still be kept, others omitted
   );
 
-  assert.deepEqual(
-    selected.map((f) => f.path),
-    ["src/discounts.js", "src/cache.js"],
-  );
+  assert.deepEqual(selected, ["src/discounts.js", "src/cache.js"]);
   assert.ok(omitted.includes("src/nonexistent.js"));
   assert.ok(omitted.includes("src/invoice.js"));
   assert.ok(bytes > 0);
 });
 
-test("manifest: renderCites and renderShow format leads and contexts", () => {
-  const m: CheckpointManifest = {
-    schema_version: 1,
-    task: { goal: "Test" },
-    files: [],
-    cites: [
-      {
-        id: "C1",
-        kind: "invariant",
-        ref: "sess-1#4",
-        ts: Date.UTC(2026, 10, 15),
-        text: "Always clone promo objects before applying tier overrides in discounts",
-        evidence: "human",
-        paths: ["src/discounts.js"],
-        context: "human: Always clone promo objects\nassistant: Understood.",
-      },
-    ],
-  };
-
-  const citesTxt = renderCites(m);
-  assert.match(citesTxt, /## invariant/);
-  assert.match(citesTxt, /C1 \[human 2026-11-15 sess-1#4\]/);
-  assert.equal(renderShow(m, "C1"), "human: Always clone promo objects\nassistant: Understood.");
-  assert.equal(renderShow(m, "missing"), "unknown cite missing");
+test("curate: module loads and exports curateCheckpoint", () => {
+  assert.equal(typeof curateCheckpoint, "function");
 });
 
 test("prune: supersededIds drops earlier reads but never drops edit/write pairs", () => {
@@ -205,31 +119,39 @@ test("prune: refreshReads updates stale toolResult content from live disk", asyn
   }
 });
 
-test("compile: compileCheckpoint without cites produces valid forked Pi session", async () => {
+test("compile: compileCheckpoint produces valid forked Pi session with v2 fields", async () => {
   const outDir = mkTmp("retcon-compile-");
   try {
     const res = await compileCheckpoint({
       cwd: FIXTURE,
       outDir,
-      manifest: {
-        schema_version: 1,
+      checkpoint: {
+        schema_version: 2,
         task: { goal: "Fix promo cache mutation", targets: ["src/discounts.js"] },
-        files: [
-          { path: "src/discounts.js", reason: "target" },
-          { path: "src/cache.js", reason: "dependency" },
-        ],
+        recommended_thinking: "low",
+        files: ["src/discounts.js", "src/cache.js"],
+        verified_invariants: ["Never mutate cached promo objects in place"],
+        verified_pitfalls: ["discount tiers clone shallowly"],
+        orient_think: "Check git state and read discounts + cache.",
+        closing_anchor: {
+          think: "Context loaded, ready to edit.",
+          say: "Context loaded.\nTask: Fix promo cache mutation",
+        },
       },
     });
 
     assert.ok(existsSync(res.fork));
     assert.ok(existsSync(res.source));
-    assert.equal(res.bakedDir, undefined);
+    assert.equal(res.thinking, "low");
     assert.deepEqual(res.files, ["src/discounts.js", "src/cache.js"]);
     assert.equal(typeof res.gitRepo, "boolean");
 
     const msgs = loadPiMessages(res.fork);
     assert.ok(msgs.length >= 4);
     assert.equal(msgs[0].role, "user");
+    const userText = msgs[0].content.find((c: Msg) => c.type === "text").text;
+    assert.match(userText, /Hard constraints:\n- Never mutate cached promo objects in place/);
+    assert.match(userText, /Verified notes:\n- discount tiers clone shallowly/);
     assert.equal(msgs[msgs.length - 1].role, "assistant");
     assert.match(msgs[msgs.length - 1].content.find((c: Msg) => c.type === "text").text, /Context loaded\./);
   } finally {
@@ -237,40 +159,31 @@ test("compile: compileCheckpoint without cites produces valid forked Pi session"
   }
 });
 
-test("compile: compileCheckpoint with cites bakes shim and executes retcon cites/show", async () => {
-  const outDir = mkTmp("retcon-cites-");
+test("compile: thinking === 'off' omits all thinking blocks", async () => {
+  const outDir = mkTmp("retcon-off-");
   try {
     const res = await compileCheckpoint({
       cwd: FIXTURE,
       outDir,
-      manifest: {
-        schema_version: 1,
-        task: { goal: "Fix promo cache mutation", targets: ["src/discounts.js"] },
-        files: [{ path: "src/discounts.js", reason: "target" }],
-        cites: [
-          {
-            id: "C1",
-            kind: "invariant",
-            ref: "sess-1#2",
-            ts: Date.now() - 3600e3,
-            text: "Never mutate cached promo objects returned by cache.get in place",
-            evidence: "human",
-            paths: ["src/cache.js", "src/discounts.js"],
-            context: "human: Never mutate cached promo objects.\nassistant: Will clone before returning.",
-          },
-        ],
+      checkpoint: {
+        schema_version: 2,
+        task: { goal: "Fix promo cache mutation" },
+        recommended_thinking: "off",
+        files: ["src/discounts.js"],
+        orient_think: "Should be omitted",
+        closing_anchor: {
+          think: "Should also be omitted",
+          say: "Ready.",
+        },
       },
     });
 
-    assert.ok(res.bakedDir);
-    assert.ok(existsSync(join(res.bakedDir!, "bin", "retcon")));
+    assert.equal(res.thinking, "off");
     const msgs = loadPiMessages(res.fork);
-    const toolResults = msgs.filter((m) => m.role === "toolResult");
-    const citesResult = toolResults.find((m) =>
-      m.content.some((c: Msg) => String(c.text).includes("Never mutate cached promo objects")),
-    );
-    assert.ok(citesResult, "expected real bash execution of baked `retcon cites` / `retcon show`");
-    assert.equal(citesResult.isError, false);
+    const thinkingBlocks = msgs
+      .filter((m) => m.role === "assistant")
+      .flatMap((m) => m.content.filter((c: Msg) => c.type === "thinking"));
+    assert.equal(thinkingBlocks.length, 0);
   } finally {
     rmSync(outDir, { recursive: true, force: true });
   }
@@ -300,13 +213,15 @@ test("cli: compile via flags, compile via stdin, and prune --refresh", () => {
     const parsed1 = JSON.parse(flagJson);
     assert.ok(existsSync(parsed1.fork));
 
-    const manifest: CheckpointManifest = {
-      schema_version: 1,
+    const checkpoint: CuratedCheckpoint = {
+      schema_version: 2,
       task: { goal: "Stdin goal" },
-      files: [{ path: "src/cache.js", reason: "target" }],
+      recommended_thinking: "low",
+      files: ["src/cache.js"],
+      closing_anchor: { say: "Context loaded." },
     };
     const stdinJson = execFileSync(BIN, ["compile", "--cwd", FIXTURE, "--out-dir", out2, "--json"], {
-      input: JSON.stringify(manifest),
+      input: JSON.stringify(checkpoint),
       encoding: "utf8",
     });
     const parsed2 = JSON.parse(stdinJson);

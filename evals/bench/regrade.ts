@@ -2,9 +2,10 @@
 // Usage: node --experimental-strip-types src/bench/regrade.ts <out> [benchId,...]
 import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-import { ROOT } from "../lib.ts";
+import { join, resolve } from "node:path";
 import { BENCHES } from "./benchmarks.ts";
+
+const ROOT = resolve(import.meta.dirname, "../..");
 
 const out = join(ROOT, "runs", process.argv[2] ?? "bench-main");
 const only = process.argv[3]?.split(",");
