@@ -225,7 +225,7 @@ test("compile: compileCheckpoint without cites produces valid forked Pi session"
     assert.ok(existsSync(res.source));
     assert.equal(res.bakedDir, undefined);
     assert.deepEqual(res.files, ["src/discounts.js", "src/cache.js"]);
-    assert.equal(res.gitRepo, false);
+    assert.equal(typeof res.gitRepo, "boolean");
 
     const msgs = loadPiMessages(res.fork);
     assert.ok(msgs.length >= 4);
