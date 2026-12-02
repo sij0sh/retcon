@@ -1,4 +1,5 @@
-// Cell-level report for the ab1 prompt-style × thinking 2×2 (changes: plan §3 S3b; rules: plan §1, §6).
+// Cell-level report grouped by result.json cell (promptStyle/thinking). Generic guardrail
+// + median-delta helpers; branches with a pre-registered hypothesis add their own verdict.
 // Usage: node --experimental-strip-types evals/bench/report-cells.ts [--validity-only] <out> [<out>...]
 // --validity-only prints the validity block + stopping-rule counts/lines only — that is the Stage-1 gate (§6).
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -26,7 +27,7 @@ interface Run { out: string; bench: string; arm: string; trial: number; style: s
 interface Cell {
   key: string; style: string; thinking: string; n: number;
   timeouts: number; errors: number; envLeak: number; leakHits: number; leakFlagged: number;
-  fixMax: number; fixRatio: number; fixOver: number; gradeBad: number;
+  fixMax: number; fixRatio: number; fixOver: number; gradeBad: number; scopeBad: number;
   hidden: number; tests: number; inherit: number; midflight: number; hang: number; failRuns: number;
   vals: Record<string, number[]>;
   boot: Record<string, number[]>;
@@ -106,13 +107,40 @@ function loadRuns(): { runs: Run[]; notes: string[] } {
   return { runs, notes };
 }
 
+/** Session-wide cache ratio from the session jsonl (all assistant usage, incl. seeded prefix). Denominator-0 → undefined. */
+export function sessionCacheRatio(sessionFile: string): number | undefined {
+  if (!sessionFile || !existsSync(sessionFile)) return undefined;
+  let inp = 0, hit = 0;
+  let msgs: M[];
+  try { msgs = loadMessages(sessionFile); } catch { return undefined; }
+  for (const m of msgs) {
+    if (m.role === "assistant" && (m as M).usage) {
+      inp += num((m as M).usage?.input) ?? 0;
+      hit += num((m as M).usage?.cacheRead) ?? 0;
+    }
+  }
+  return inp + hit > 0 ? hit / (inp + hit) : undefined;
+}
+
+/** True if any diff file lies outside the pinned write_paths (prefix match). */
+function scopeViolates(diffFiles: unknown, writePaths: unknown): boolean {
+  if (!Array.isArray(diffFiles) || !Array.isArray(writePaths) || !writePaths.length) return false;
+  const norm = (p: string) => String(p).replace(/^\.\//, "");
+  return (diffFiles as unknown[]).some((f) => {
+    const fp = norm(String(f));
+    return !(writePaths as unknown[]).some((w) => {
+      const wp = norm(String(w)).replace(/\/$/, "");
+      return fp === wp || fp.startsWith(wp.endsWith("/") ? wp : wp + "/");
+    });
+  });
+}
+
 /** One row of numbers per run; undefined = not recorded (skipped from medians, never coerced to 0 except stalls). */
 function values(run: Run): Record<string, number | undefined> {
-  const m: M = run.r.metrics ?? {}, g: M = run.r.grade ?? {}, d: M | undefined = run.r.diff, u: M | undefined = run.r.firstTurnUsage;
+  const m: M = run.r.metrics ?? {}, g: M = run.r.grade ?? {}, d: M | undefined = run.r.diff;
   const a = run.a;
   const thinkChars = num(m.thinkChars) ?? num(a?.think?.totalChars);
   const hesitate = num(a?.think?.hesitateAll);
-  const input = num(u?.input) ?? 0, cacheRead = num(u?.cacheRead) ?? 0;
   return {
     wallSec: run.r.timedOut ? CAP_SEC : num(m.wallSec),
     firstEditTurn: num(a?.firstEditTurn),
@@ -127,7 +155,7 @@ function values(run: Run): Record<string, number | undefined> {
     repeatedCalls: num(a?.repeatedCalls),
     diffLoC: d ? (num(d.insertions) ?? 0) + (num(d.deletions) ?? 0) : undefined,
     fallbackRefs: num(g.fallbackRefs),
-    cacheRatio: input + cacheRead > 0 ? cacheRead / (input + cacheRead) : undefined,
+    cacheRatio: sessionCacheRatio(String(run.r.sessionFile ?? "")),
   };
 }
 
@@ -160,7 +188,7 @@ for (const run of RUNS.runs) {
   let c = CELLS.get(run.cell);
   if (!c) {
     c = { key: run.cell, style: run.style, thinking: run.thinking, n: 0, timeouts: 0, errors: 0, envLeak: 0, leakHits: 0,
-      leakFlagged: 0, fixMax: 0, fixRatio: 0, fixOver: 0, gradeBad: 0, hidden: 0, tests: 0, inherit: 0, midflight: 0, hang: 0, failRuns: 0, vals: {}, boot: {} };
+      leakFlagged: 0, fixMax: 0, fixRatio: 0, fixOver: 0, gradeBad: 0, scopeBad: 0, hidden: 0, tests: 0, inherit: 0, midflight: 0, hang: 0, failRuns: 0, vals: {}, boot: {} };
     CELLS.set(run.cell, c);
   }
   c.n++;
@@ -187,6 +215,7 @@ for (const run of RUNS.runs) {
   if (g.midflight === true) c.midflight++;
   if (g.hiddenHang === true) c.hang++;
   if (!(g.suiteGreen === true && g.typecheck === true)) c.failRuns++;
+  if (scopeViolates(run.r.diff?.files, run.r.write_paths)) c.scopeBad++;
   for (const k of METRICS) {
     const v = run.v[k];
     if (v === undefined) continue;
@@ -242,11 +271,11 @@ const hashBad = ck.length > 1 || pl.length > 1 || styleHashBad;
 say();
 say("## Stopping-rule counts");
 say();
-say(row(["cell", "n", "error", "timedOut", "envLeak", "leakHits(ok)", "fixOverlap max", "ratio", "over", "gradeError/Note/total"]));
-say(row(["---", "---", "---", "---", "---", "---", "---", "---", "---", "---"]));
+say(row(["cell", "n", "error", "timedOut", "envLeak", "leakHits(ok)", "fixOverlap max", "ratio", "over", "gradeError/Note/total", "scopeBad"]));
+say(row(["---", "---", "---", "---", "---", "---", "---", "---", "---", "---", "---"]));
 for (const key of cellsSorted) {
   const c = CELLS.get(key)!;
-  say(row([key, c.n, c.errors, c.timeouts, c.envLeak, c.leakHits + "/" + c.leakFlagged, c.fixMax, c.fixRatio.toFixed(2), c.fixOver, c.gradeBad]));
+  say(row([key, c.n, c.errors, c.timeouts, c.envLeak, c.leakHits + "/" + c.leakFlagged, c.fixMax, c.fixRatio.toFixed(2), c.fixOver, c.gradeBad, c.scopeBad]));
 }
 
 const leakBad = [...CELLS.values()].some((c) => c.envLeak > 0 || c.leakHits > 0 || c.fixOver > 0);
@@ -271,39 +300,26 @@ function guardrail(t: string, c: string): { ok: boolean; why: string } | undefin
   return { ok, why: "hidden " + (dHidden >= 0 ? "+" : "") + dHidden + "/" + Math.min(a.tests, b.tests) + " (margin −" + margin.toFixed(1) + ")" +
     ", extra failing suite/tsc " + dFail + ", extra hang " + dHang };
 }
-const improves = (d: Dist | undefined, base: number, frac: number) => !!d && Number.isFinite(base) && base > 0 && -d.d >= frac * base && d.hi < 0;
-
-function verdictH1(): { pass: boolean; why: string } | undefined {
-  const g = guardrail("contract/low", "plain/low");
-  if (!g) return undefined;
-  const wall = contrast("wallSec", [[1, "contract/low"], [-1, "plain/low"]]);
-  const stall = contrast("stallTurns", [[1, "contract/low"], [-1, "plain/low"]]);
-  const hesit = contrast("hesitPer10k", [[1, "contract/low"], [-1, "plain/low"]]);
-  const wallBase = cellMed("plain/low", "wallSec");
-  const gain = wall && wallBase > 0 ? -wall.d / wallBase : NaN;
-  const a = !!wall && gain >= 0.15 && wall.hi < 0;
-  const b = !!wall && gain >= -0.05 && (improves(stall, cellMed("plain/low", "stallTurns"), 0.25) || improves(hesit, cellMed("plain/low", "hesitPer10k"), 0.25));
-  return { pass: g.ok && (a || b), why: g.why + "; wall " + (Number.isFinite(gain) ? (gain * 100).toFixed(1) + "% faster" : "n/a") +
-    " Δ[" + f(wall?.lo) + ", " + f(wall?.hi) + "] " + (a ? "→ rule (a)" : b ? "→ rule (b)" : "→ neither (a) nor (b)") };
+// Generic pair helpers (no hypothesis-specific verdict): when exactly two cells are
+// present, report the guardrail status and median deltas for that pair. A branch with
+// a pre-registered hypothesis adds its own named verdict on top of guardrail/contrast.
+function pairTerms(): [number, string][] | undefined {
+  if (cellsSorted.length !== 2) return undefined;
+  return [[1, cellsSorted[0]], [-1, cellsSorted[1]]];
 }
-
-function verdictH2(): { pass: boolean; why: string } | undefined {
-  const g = guardrail("contract/off", "plain/low");
-  if (!g) return undefined;
-  const tw = cellMed("contract/off", "wallSec"), pw = cellMed("plain/low", "wallSec");
-  const tl = cellMed("contract/off", "diffLoC"), pLowLoc = cellMed("plain/low", "diffLoC");
-  const fbBase = Math.min(...RUNS.runs.map((r) => r.v.fallbackRefs ?? Infinity));
-  const violations = (key: string) => RUNS.runs.filter((r) => r.cell === key && (r.v.fallbackRefs ?? 0) > fbBase).length;
-  const tv = violations("contract/off"), pv = violations("plain/low");
-  const wallOk = Number.isFinite(tw) && Number.isFinite(pw) && tw <= pw;
-  const locOk = Number.isFinite(tl) && Number.isFinite(pLowLoc) && tl <= 1.5 * pLowLoc;
-  return { pass: g.ok && wallOk && locOk && tv <= pv, why: g.why + "; wall " + f(tw, 0) + "s vs " + f(pw, 0) + "s" + (wallOk ? " ≤" : " >") +
-    "; diff LoC " + f(tl, 0) + " vs " + f(pLowLoc, 0) + (locOk ? " ≤1.5×" : " >1.5×") + "; fallbackRefs violations " + tv + " vs " + pv };
+function pairLabel(): string {
+  return cellsSorted.length === 2 ? cellsSorted[0] + " − " + cellsSorted[1] : "(need exactly 2 cells)";
 }
-
-function verdictPlainOff(): { pass: boolean; why: string } | undefined {
-  const g = guardrail("plain/off", "plain/low");
-  return g ? { pass: g.ok, why: g.why } : undefined;
+function verdictPair(): { pass: boolean; why: string } | undefined {
+  if (cellsSorted.length !== 2) return undefined;
+  const g = guardrail(cellsSorted[0], cellsSorted[1]);
+  if (!g) return undefined;
+  const wall = contrast("wallSec", pairTerms()!);
+  const think = contrast("thinkChars", pairTerms()!);
+  const wallBase = cellMed(cellsSorted[1], "wallSec");
+  return { pass: g.ok, why: g.why + "; wall Δ " + f(wall?.d) + " [" + f(wall?.lo) + ", " + f(wall?.hi) + "]" +
+    (Number.isFinite(wallBase) && wallBase !== 0 && wall ? " (" + ((wall.d / (wallBase as number)) * 100).toFixed(0) + "% of " + cellsSorted[1] + ")" : "") +
+    "; thinkChars Δ " + f(think?.d, 0) + " [" + f(think?.lo, 0) + ", " + f(think?.hi, 0) + "]" };
 }
 
 // ---------- full report ----------
@@ -314,12 +330,12 @@ function cellCounts() {
   say();
   say("## Cells — counts († = timed-out runs, pinned at " + CAP_SEC + "s in every median)");
   say();
-  say(row(["cell", "n", "†", "hidden x/2n", "inherit/midflight/hang", "suite+tsc green", "leakHits(ok)", "fixOverlap over"]));
-  say(row(new Array(8).fill("---")));
+  say(row(["cell", "n", "†", "hidden x/2n", "inherit/midflight/hang", "suite+tsc green", "leakHits(ok)", "fixOverlap over", "scopeBad"]));
+  say(row(new Array(9).fill("---")));
   for (const key of cellsSorted) {
     const c = CELLS.get(key)!;
     say(row([key, c.n, c.timeouts, c.hidden + "/" + c.tests, c.inherit + "/" + c.midflight + "/" + c.hang,
-      (c.n - c.failRuns) + "/" + c.n, c.leakHits + "/" + c.leakFlagged, c.fixOver]));
+      (c.n - c.failRuns) + "/" + c.n, c.leakHits + "/" + c.leakFlagged, c.fixOver, c.scopeBad]));
   }
 }
 
@@ -344,20 +360,11 @@ function contrastTable() {
   say();
   say("## Contrasts (median Δ [95% CI], percentile bootstrap B=" + B + ", seed 1, cells resampled independently)");
   say();
-  const defs: [string, string, [number, string][], string][] = [
-    ["H1", "wallSec", [[1, "contract/low"], [-1, "plain/low"]], "plain/low"],
-    ["H1", "stallTurns", [[1, "contract/low"], [-1, "plain/low"]], "plain/low"],
-    ["H1", "firstEditTurn", [[1, "contract/low"], [-1, "plain/low"]], "plain/low"],
-    ["H2", "wallSec", [[1, "contract/off"], [-1, "plain/low"]], "plain/low"],
-    ["H2", "diffLoC", [[1, "contract/off"], [-1, "plain/low"]], "plain/low"],
-    ["G-plainoff", "wallSec", [[1, "plain/off"], [-1, "plain/low"]], "plain/low"],
-    ["G-plainoff", "stallTurns", [[1, "plain/off"], [-1, "plain/low"]], "plain/low"],
-    ["main: contract", "wallSec", [[0.5, "contract/low"], [-0.5, "plain/low"], [0.5, "contract/off"], [-0.5, "plain/off"]], "plain/low"],
-    ["main: effort", "wallSec", [[0.5, "contract/off"], [-0.5, "contract/low"], [0.5, "plain/off"], [-0.5, "plain/low"]], "plain/low"],
-    ["interaction", "wallSec", [[1, "contract/off"], [-1, "plain/off"], [-1, "contract/low"], [1, "plain/low"]], "plain/low"],
-    ["interaction", "stallTurns", [[1, "contract/off"], [-1, "plain/off"], [-1, "contract/low"], [1, "plain/low"]], "plain/low"],
-    ["interaction", "firstEditTurn", [[1, "contract/off"], [-1, "plain/off"], [-1, "contract/low"], [1, "plain/low"]], "plain/low"],
-  ];
+  const terms = pairTerms();
+  const baseKey = cellsSorted.length === 2 ? cellsSorted[1] : "";
+  const defs: [string, string, [number, string][], string][] = terms
+    ? (["wallSec", "thinkChars", "stallTurns", "firstEditTurn"] as const).map((m): [string, string, [number, string][], string] => [pairLabel(), m, terms, baseKey])
+    : [];
   say(row(["effect", "metric", "Δ [95% CI]", "Δ% of base"]));
   say(row(["---", "---", "---", "---"]));
   for (const [label, metric, terms, baseKey] of defs) {
@@ -373,17 +380,13 @@ function contrastTable() {
 
 function verdictTable() {
   say();
-  say("## Verdicts (§1)");
+  say("## Verdicts (generic guardrail; branches add their own named verdict)");
   say();
-  const vs: [string, { pass: boolean; why: string } | undefined][] = [["H1 contract/low vs plain/low", verdictH1()],
-    ["H2 contract/off vs plain/low", verdictH2()], ["G-plainoff plain/off vs plain/low", verdictPlainOff()]];
-  for (const [label, v] of vs) {
-    if (!v) { say(label + ": skipped — missing cell"); continue; }
-    say(label + ": " + (v.pass ? "PASS" : "FAIL") + " — " + v.why);
-  }
+  const v = verdictPair();
+  if (!v) { say("guardrail: skipped — need exactly 2 cells (got " + cellsSorted.length + ")"); }
+  else { say("guardrail " + pairLabel() + ": " + (v.pass ? "PASS" : "FAIL") + " — " + v.why); }
   say();
-  say("Note: H2 counts a silent constraint violation as fallbackRefs above the lowest count observed across all runs (every run starts from the same base commit).");
-  say("Edits outside task.write_paths are not measurable from result.json (write_paths is not recorded there) and are counted as 0.");
+  say("Note: scopeBad counts diff files outside task.write_paths (prefix match, from result.json write_paths); fallbackRefs discipline is read from the fallbackRefs median row.");
 }
 
 // ---------- emit ----------
@@ -400,12 +403,10 @@ console.log(OUTLINES.join("\n"));
 
 if (!VALIDITY_ONLY && RUNS.runs.length && OUTS.length) {
   const contrasts: Record<string, Dist | null> = {};
-  const termsH1: [number, string][] = [[1, "contract/low"], [-1, "plain/low"]];
-  const termsH2: [number, string][] = [[1, "contract/off"], [-1, "plain/low"]];
-  for (const m of ["wallSec", "stallTurns", "firstEditTurn"]) contrasts["H1:" + m] = contrast(m, termsH1) ?? null;
-  for (const m of ["wallSec", "diffLoC"]) contrasts["H2:" + m] = contrast(m, termsH2) ?? null;
+  const pt = pairTerms();
+  for (const m of ["wallSec", "thinkChars"]) contrasts["pair:" + m] = pt ? contrast(m, pt) ?? null : null;
   const verdicts: Record<string, { pass: boolean; why: string } | null> = {
-    H1: verdictH1() ?? null, H2: verdictH2() ?? null, "G-plainoff": verdictPlainOff() ?? null,
+    guardrail: verdictPair() ?? null,
   };
   const turn1: Record<string, string[]> = {};
   for (const style of [...byStyle.keys()].sort()) turn1[style] = distinct(byStyle.get(style));
@@ -414,7 +415,7 @@ if (!VALIDITY_ONLY && RUNS.runs.length && OUTS.length) {
     cells: Object.fromEntries(cellsSorted.map((k) => {
       const c = CELLS.get(k)!;
       return [k, { n: c.n, timeouts: c.timeouts, errors: c.errors, envLeak: c.envLeak, leakHits: c.leakHits, fixOver: c.fixOver,
-        hidden: c.hidden, tests: c.tests, inherit: c.inherit, midflight: c.midflight, hang: c.hang, failRuns: c.failRuns,
+        hidden: c.hidden, tests: c.tests, inherit: c.inherit, midflight: c.midflight, hang: c.hang, failRuns: c.failRuns, scopeBad: c.scopeBad,
         medians: Object.fromEntries(METRICS.filter((m) => c.vals[m]?.length).map((m) => [m, median(c.vals[m])])) }];
     })),
     contrasts,

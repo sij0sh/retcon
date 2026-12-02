@@ -20,6 +20,18 @@ export const MARK = {
 };
 export const count = (rx: RegExp, s: string) => (s.match(rx) ?? []).length;
 
+/** Bash counts as a file-write iff it redirects/heredocs/tees into a seeded or code file. /tmp and /dev/null never count. */
+export function isFileWrite(cmd: string, seeded: Set<string>): boolean {
+  if (/\/tmp\/|\/dev\/null/.test(cmd)) return false;
+  const seededHit = [...seeded].some((s) => s && cmd.includes(s));
+  const codePath = /[A-Za-z0-9_./-]+\.(ts|js|json|md)\b/.test(cmd);
+  if (!seededHit && !codePath) return false;
+  if (/<<\s*['"]?\w+/.test(cmd)) return true;
+  if (/>\s*>?\s*["']?[^\s;|&'"]+/.test(cmd)) return true;
+  if (/\btee\b(\s+-[a-zA-Z]+)*\s+[^\s-]/.test(cmd)) return true;
+  return false;
+}
+
 export function loadMessages(file: string): M[] {
   return readFileSync(file, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)).filter((e) => e.type === "message").map((e) => e.message);
 }
@@ -61,6 +73,7 @@ export function analyzeRun(dir: string, arm: string, ckptCites: Set<string>, ckp
     const err = !!results.get(c.id)?.isError;
     let cat = "explore";
     if (c.name === "edit" || c.name === "write") cat = "edit";
+    else if (c.name === "bash" && isFileWrite(cmd, seeded)) cat = "edit";
     else if (c.name === "read" && seeded.has(p)) cat = "reread";
     else if (c.name === "bash" && /\b(npm (run )?(test|check)|node --test|cargo (test|build)|tsc|pytest|prettier)\b/.test(cmd)) cat = "verify";
     else if (c.name === "bash" && /\bretcon\b|git (show|log|blame)|\.pi\/agent|\.claude\/projects|\.codex/.test(cmd)) cat = "history";
