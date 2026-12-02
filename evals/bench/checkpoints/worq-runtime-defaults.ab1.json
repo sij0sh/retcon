@@ -7,7 +7,7 @@
   },
   "recommended_thinking": "low",
   "files": ["src/agent.ts", "src/session.ts"],
-  "baseline_cmd": "timeout 600 npm test 2>&1 | tail -n 25 | sed -E 's/ \\([0-9.]+ms\\)$//; /duration_ms/d'",
+  "baseline_cmd": "timeout 600 npm test 2>&1 | awk '{ l = $0; sub(/[[:space:]]+$/, \"\", l) } l ~ /^[ℹ#] (tests|suites|pass|fail|cancelled|skipped|todo) [0-9]+$/ { split(l, p, \" \"); got[p[2]] = p[3]; next } l ~ /^[[:space:]]*not ok [0-9]+ - / { sub(/^[[:space:]]*not ok [0-9]+ - /, \"\", l); sub(/ \\([0-9.]+ms\\)$/, \"\", l); fail[++m] = l; next } l ~ /^[[:space:]]*✖ / { sub(/^[[:space:]]+/, \"\", l); sub(/^✖ /, \"\", l); sub(/ \\([0-9.]+ms\\)$/, \"\", l); fail[++m] = l } END { n = split(\"tests suites pass fail cancelled skipped todo\", k, \" \"); for (i = 1; i <= n; i++) print \"ℹ \" k[i] \" \" ((k[i] in got) ? got[k[i]] : \"?\"); for (i = 1; i <= m; i++) for (j = i + 1; j <= m; j++) if (fail[j] < fail[i]) { t = fail[i]; fail[i] = fail[j]; fail[j] = t } for (i = 1; i <= m; i++) print \"✖ \" fail[i] }'",
   "verified_invariants": [
     "Keep the launch picker pop-up behavior unchanged; only its preselected default changes.",
     "Configurable settings for the SDK type stay the same.",
