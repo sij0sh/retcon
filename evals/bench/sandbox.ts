@@ -12,13 +12,21 @@ const q = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 /** binds: [src, dest] read-only mounts at a different path (e.g. baked checkpoint → /opt/retcon); path: extra PATH entries. */
 export interface SandboxOpts { ws: string; ro?: string[]; rw?: string[]; binds?: [string, string][]; path?: string[] }
 
+/** Env the agent may inherit; everything else (API keys, harness vars) is cleared by `--clearenv`. */
+const ENV_ALLOW = ["PATH", "LANG", "LC_ALL", "TERM", "USER", "SHELL", "TZ"];
+
 export function bwrapPrefix(o: SandboxOpts): string[] {
   const nodeDir = dirname(dirname(process.execPath));
-  const a = ["bwrap", "--die-with-parent", "--unshare-pid", "--unshare-ipc", "--unshare-uts",
+  const a = ["bwrap", "--clearenv", "--die-with-parent", "--unshare-pid", "--unshare-ipc", "--unshare-uts",
     "--ro-bind", "/usr", "/usr", "--ro-bind", "/etc", "/etc", "--symlink", "usr/bin", "/bin", "--symlink", "usr/lib", "/lib",
     "--symlink", "usr/lib64", "/lib64", "--symlink", "usr/sbin", "/sbin", "--proc", "/proc", "--dev", "/dev",
     "--tmpfs", "/tmp", "--tmpfs", "/run", "--tmpfs", H,
     "--ro-bind", nodeDir, nodeDir];
+  // Only these survive --clearenv (CARGO_* covers rust toolchain selection).
+  for (const k of [...ENV_ALLOW, ...Object.keys(process.env).filter((k) => /^CARGO_/.test(k))]) {
+    const v = process.env[k];
+    if (v !== undefined) a.push("--setenv", k, v);
+  }
   for (const p of [join(H, ".rustup")]) if (existsSync(p)) a.push("--ro-bind", p, p);
   for (const p of [join(H, ".cargo")]) if (existsSync(p)) a.push("--bind", p, p);
   for (const p of o.ro ?? []) if (existsSync(p)) a.push("--ro-bind", p, p);

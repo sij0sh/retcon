@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
-import { compileCheckpoint } from "../src/compile.ts";
+import { compileCheckpoint, renderTurn1 } from "../src/compile.ts";
 import { curateCheckpoint } from "../src/curate.ts";
 import { selectFiles, type CuratedCheckpoint } from "../src/manifest.ts";
 import {
@@ -243,3 +244,143 @@ test("cli: compile via flags, compile via stdin, and prune --refresh", () => {
     rmSync(out3, { recursive: true, force: true });
   }
 });
+
+const firstUserText = (fork: string): string =>
+  loadPiMessages(fork)[0].content.find((c: Msg) => c.type === "text").text;
+
+const PLAIN_BASE: CuratedCheckpoint = {
+  schema_version: 2,
+  task: { goal: "Fix promo cache mutation" },
+  recommended_thinking: "low",
+  files: ["src/discounts.js", "src/cache.js"],
+  verified_invariants: ["Never mutate cached promo objects in place"],
+  verified_pitfalls: ["discount tiers clone shallowly"],
+  closing_anchor: { say: "Ready." },
+};
+
+const CONTRACT_FIELDS: CuratedCheckpoint = {
+  ...PLAIN_BASE,
+  task: { ...PLAIN_BASE.task, write_paths: ["src/", "test/"] },
+  verification_state: [
+    { status: "verified", text: "The suite ran once at HEAD before any edit." },
+    { status: "unverified", text: "Cached promos are shared between invoices." },
+  ],
+  continuation: {
+    goal: "Stop the mutation",
+    approach: "Clone before writing",
+    next: "Read src/discounts.js",
+  },
+};
+
+test("compile: contract-only fields leave the plain Turn 1 byte-identical", async () => {
+  const plainDir = mkTmp("retcon-plain-");
+  const richDir = mkTmp("retcon-rich-");
+  try {
+    const plain = await compileCheckpoint({ cwd: FIXTURE, outDir: plainDir, checkpoint: PLAIN_BASE });
+    const rich = await compileCheckpoint({ cwd: FIXTURE, outDir: richDir, checkpoint: CONTRACT_FIELDS });
+    assert.equal(plain.promptStyle, "plain");
+    assert.equal(rich.promptStyle, "plain");
+    assert.equal(firstUserText(rich.fork), firstUserText(plain.fork));
+    assert.equal(rich.turn1Sha256, plain.turn1Sha256);
+    assert.equal(rich.turn1Chars, plain.turn1Chars);
+    assert.doesNotMatch(firstUserText(rich.fork), /Verification State|Continuation|Write scope/);
+  } finally {
+    rmSync(plainDir, { recursive: true, force: true });
+    rmSync(richDir, { recursive: true, force: true });
+  }
+});
+
+test("compile: prompt_style 'contract' renders the sections in roadmap order", async () => {
+  const outDir = mkTmp("retcon-contract-");
+  try {
+    const res = await compileCheckpoint({
+      cwd: FIXTURE,
+      outDir,
+      checkpoint: { ...CONTRACT_FIELDS, options: { prompt_style: "contract" } },
+    });
+    assert.equal(res.promptStyle, "contract");
+    const text = firstUserText(res.fork);
+    const order = [
+      "# Execution Contract",
+      "## Objective",
+      "## Constraints",
+      "## Verified Pitfalls",
+      "## Verification State",
+      "## Continuation",
+    ].map((h) => text.indexOf(h));
+    assert.ok(order.every((i) => i >= 0), text);
+    assert.deepEqual([...order].sort((a, b) => a - b), order);
+    assert.match(text, /^- \[verified\] The suite ran once at HEAD before any edit\.$/m);
+    assert.match(text, /^- \[unverified\] Cached promos are shared between invoices\.$/m);
+    assert.match(text, /Write scope: restrict edits to src\/, test\/\./);
+    assert.match(text, /- Next: Read src\/discounts\.js/);
+  } finally {
+    rmSync(outDir, { recursive: true, force: true });
+  }
+});
+
+test("compile: contract and plain share one payload hash but differ in Turn 1", async () => {
+  const plainDir = mkTmp("retcon-hash-plain-");
+  const contractDir = mkTmp("retcon-hash-contract-");
+  try {
+    const plain = await compileCheckpoint({ cwd: FIXTURE, outDir: plainDir, checkpoint: PLAIN_BASE });
+    const contract = await compileCheckpoint({
+      cwd: FIXTURE,
+      outDir: contractDir,
+      checkpoint: { ...CONTRACT_FIELDS, options: { prompt_style: "contract" } },
+    });
+    assert.equal(contract.payloadSha256, plain.payloadSha256);
+    assert.notEqual(contract.turn1Sha256, plain.turn1Sha256);
+    assert.equal(contract.turn1Sha256, createHash("sha256").update(firstUserText(contract.fork)).digest("hex"));
+  } finally {
+    rmSync(plainDir, { recursive: true, force: true });
+    rmSync(contractDir, { recursive: true, force: true });
+  }
+});
+
+test("compile: rendered contract and prose expose no harness seams", () => {
+  const seams = /retcon|checkpoint|benchmark|bench|eval|hidden test|synthetic|harness/i;
+  for (const style of ["contract", "prose"] as const) {
+    const text = renderTurn1({ ...CONTRACT_FIELDS, options: { prompt_style: style } });
+    assert.ok(text.length > 0);
+    assert.doesNotMatch(text, seams, style);
+  }
+  assert.doesNotMatch(renderTurn1({ ...CONTRACT_FIELDS, options: { prompt_style: "prose" } }), /[#[]/);
+});
+
+test("cli: --prompt-style selects the renderer and rejects unknown values", () => {
+  const outDir = mkTmp("retcon-style-");
+  try {
+    const json = execFileSync(
+      BIN,
+      [
+        "compile",
+        "--cwd",
+        FIXTURE,
+        "--goal",
+        "Fix promo cache mutation",
+        "--files",
+        "src/cache.js",
+        "--out-dir",
+        outDir,
+        "--prompt-style",
+        "contract",
+        "--json",
+      ],
+      { encoding: "utf8" },
+    );
+    assert.equal(JSON.parse(json).promptStyle, "contract");
+    assert.throws(
+      () =>
+        execFileSync(
+          BIN,
+          ["compile", "--cwd", FIXTURE, "--goal", "x", "--out-dir", outDir, "--prompt-style", "bogus", "--json"],
+          { encoding: "utf8", stdio: "pipe" },
+        ),
+      /Unknown --prompt-style bogus/,
+    );
+  } finally {
+    rmSync(outDir, { recursive: true, force: true });
+  }
+});
+

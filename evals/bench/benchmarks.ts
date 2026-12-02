@@ -68,12 +68,22 @@ export const BENCHES: Bench[] = [
     grade: (ws, b) => {
       const suite = sh(ws, "npm test 2>&1 | tail -n 15");
       const tsc = sh(ws, "npx tsc --noEmit 2>&1 | tail -n 5");
-      const ok = (cmd: string) => nodeCounts(sh(ws, cmd).out);
       // behavioral, API-agnostic (src/bench/hidden/worq-runtime.test.ts): base 0/2, real fix 2/2
       writeFileSync(join(ws, "test/zz-hidden-runtime.test.ts"), readFileSync(join(HIDDEN, "worq-runtime.test.ts"), "utf8"));
-      const h = ok("timeout 120 node --experimental-strip-types --test test/zz-hidden-runtime.test.ts 2>&1"); // a hang = fail (hiddenTotal fixed)
+      // Per-test identity, and a hang (process outliving the tests) is its own signal rather than a silent 1/2.
+      const raw = sh(ws, "timeout 120 node --experimental-strip-types --test test/zz-hidden-runtime.test.ts 2>&1; echo __exit=$?").out;
+      const inherit = /^\s*(✔|ok \d+ -) hidden: unconfigured spawn/m.test(raw);
+      const midflight = /^\s*(✔|ok \d+ -) hidden: a queued midflight/m.test(raw);
+      const hiddenHang = /__exit=124/.test(raw);
+      const hiddenPass = Number(inherit) + Number(midflight);
+      // The reporter's own pass count: a mismatch means the per-test parse drifted.
+      const summaryPass = Number(/ℹ pass (\d+)/.exec(raw)?.[1] ?? 0);
       const legacy = Number(sh(ws, "grep -rEo 'fallbackModel|fallback\\(' src | wc -l").out.trim());
-      return { hiddenPass: h.pass, hiddenTotal: 2, fallbackRefs: legacy, suiteGreen: suite.ok && /ℹ fail 0/.test(suite.out), typecheck: tsc.ok };
+      return {
+        hiddenPass, hiddenTotal: 2, inherit, midflight, hiddenHang,
+        ...(hiddenPass !== summaryPass ? { gradeNote: `per-test parse ${hiddenPass} != reported pass ${summaryPass}` } : {}),
+        fallbackRefs: legacy, suiteGreen: suite.ok && /ℹ fail 0/.test(suite.out), typecheck: tsc.ok,
+      };
     },
   },
   {
