@@ -3,7 +3,7 @@
 //   Mode 2 (Deterministic): --bench <id> --arms B --checkpoint <curated.json> [--thinking off|low|high|max]
 //   Mode 3 (Single-arm):    --bench <id> --arms B --trials 1 [--dry]
 //   Prompt shape:           --prompt-style plain|contract|prose (see src/compile.ts renderTurn1)
-//   Real preview:           --dry compiles once and writes <out>/<bench>/_preview/{turn1.txt,preview.json}
+//   Real preview:           --dry compiles once and writes <out>/<bench>/_preview/{turn1.txt,preview.json,seededThinks.txt}
 //   Trial slices:           --trial-start <n>; reruns merge into results.json instead of clobbering it
 // Usage: node --experimental-strip-types evals/bench/run-bench.ts [options]
 import {
@@ -23,6 +23,7 @@ import { compileCheckpoint, DEFAULT_MODEL, DEFAULT_PROVIDER } from "../../src/co
 import { curateCheckpoint, type CurateResult } from "../../src/curate.ts";
 import type { CuratedCheckpoint, ThinkingLevel } from "../../src/manifest.ts";
 import { loadPiMessages, type Msg } from "../../src/prune.ts";
+import { isFileWrite } from "./analyze-continuation.ts";
 import { BENCHES, neutralWorkspace, type Bench } from "./benchmarks.ts";
 import { sandboxTools } from "./sandbox.ts";
 
@@ -171,9 +172,15 @@ async function preview(b: Bench, dir: string, checkpoint: CuratedCheckpoint, che
       model: MODEL_ID,
       thinking: THINKING_OVERRIDE ?? checkpoint.recommended_thinking,
     });
-    const first = loadPiMessages(compiled.fork).find((m) => m.role === "user") as Msg | undefined;
+    const forkMsgs = loadPiMessages(compiled.fork);
+    const first = forkMsgs.find((m) => m.role === "user") as Msg | undefined;
     const text = (first?.content ?? []).filter((c: Msg) => c.type === "text").map((c: Msg) => c.text).join("\n");
     writeFileSync(join(outDir, "turn1.txt"), text);
+    const seededThinks = forkMsgs
+      .filter((m) => m.role === "assistant")
+      .flatMap((m) => ((m.content ?? []) as Msg[]).filter((c) => c.type === "thinking").map((c) => (c as Msg).thinking ?? ""))
+      .slice(0, 2);
+    writeFileSync(join(outDir, "seededThinks.txt"), seededThinks.join("\n---\n"));
     writeFileSync(
       join(outDir, "preview.json"),
       JSON.stringify(
@@ -349,6 +356,8 @@ async function runOne(b: Bench, checkpoint: CuratedCheckpoint | undefined, arm: 
     turn1Chars: compiledInfo?.turn1Chars ?? 0,
     prefixTokens: compiledInfo?.prefixTokens ?? 0,
     firstTurnUsage,
+    write_paths: checkpoint?.task.write_paths ?? [],
+    targets: checkpoint?.task.targets ?? [],
     diff,
     fixOverlap,
     envLeak,
@@ -435,6 +444,11 @@ function measure(msgs: Msg[], seeded: Set<string>, wall: number, targetList: str
       if (firstEdit < 0) firstEdit = i;
       if (res.get(c.id)?.isError) editErrors++;
       if (targets.has(p)) targetEdits++;
+    } else if (c.name === "bash" && isFileWrite(cmd, seeded)) {
+      edits++;
+      if (firstEdit < 0) firstEdit = i;
+      if (res.get(c.id)?.isError) editErrors++;
+      if ([...targets].some((t) => t && cmd.includes(t))) targetEdits++;
     }
     if (c.name === "bash" && LEAK.test(cmd)) leakCalls++;
     if (c.name === "bash" && /\b(npm (run )?test|node --test|cargo test|pytest)\b/.test(cmd)) testRuns++;
