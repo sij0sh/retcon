@@ -1,9 +1,9 @@
 import { createCodingTools, SessionManager } from "@earendil-works/pi-coding-agent";
 import { execFileSync } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { selectFiles, type CuratedCheckpoint, type ThinkingLevel } from "./manifest.ts";
+import { selectFiles, type CuratedCheckpoint, type PromptStyle, type ThinkingLevel } from "./manifest.ts";
 import { approxTokens, type Msg } from "./prune.ts";
 
 export const DEFAULT_PROVIDER = "commandcode";
@@ -24,6 +24,7 @@ const callId = () => {
   return `call_${h}|fc_${h}`;
 };
 const tokens = (s: string) => Math.ceil(s.length / 3.6);
+const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
 
 export function gitState(cwd: string) {
   const run = (...a: string[]) =>
@@ -39,6 +40,74 @@ export function gitState(cwd: string) {
   return { repo: true as const, head, branch, dirty };
 }
 
+/** Turn-1 text before `prompt_style` existed: goal + verified invariants/pitfalls. Ignores the contract-only fields. */
+function renderPlain(cp: CuratedCheckpoint): string {
+  const sections = [cp.task.goal];
+  if (cp.verified_invariants?.length) {
+    sections.push(`Hard constraints:\n${cp.verified_invariants.map((x) => `- ${x}`).join("\n")}`);
+  }
+  if (cp.verified_pitfalls?.length) {
+    sections.push(`Verified notes:\n${cp.verified_pitfalls.map((x) => `- ${x}`).join("\n")}`);
+  }
+  return sections.join("\n\n");
+}
+
+/** Execute Contract: roadmap section order, empty sections omitted. */
+export function renderExecuteContract(cp: CuratedCheckpoint): string {
+  const sections: string[] = ["# Execution Contract", `## Objective\n${cp.task.goal}`];
+  const constraints = (cp.verified_invariants ?? []).map((x) => `- ${x}`);
+  if (cp.task.write_paths?.length) {
+    constraints.push(`Write scope: restrict edits to ${cp.task.write_paths.join(", ")}.`);
+  }
+  if (constraints.length) sections.push(`## Constraints\n${constraints.join("\n")}`);
+  if (cp.verified_pitfalls?.length) {
+    sections.push(`## Verified Pitfalls\n${cp.verified_pitfalls.map((x) => `- ${x}`).join("\n")}`);
+  }
+  if (cp.verification_state?.length) {
+    sections.push(
+      `## Verification State\n${cp.verification_state.map((x) => `- [${x.status}] ${x.text}`).join("\n")}`,
+    );
+  }
+  if (cp.continuation) {
+    const c = cp.continuation;
+    sections.push(`## Continuation\n- Goal: ${c.goal}\n- Approach: ${c.approach}\n- Next: ${c.next}`);
+  }
+  return sections.join("\n\n");
+}
+
+/** Length-matched control for the contract: same facts, plain sentences, no headers or bracket tags. */
+export function renderProse(cp: CuratedCheckpoint): string {
+  const items = cp.verification_state ?? [];
+  const sentences: string[] = [];
+  const confirmed = [
+    ...items.filter((x) => x.status === "verified").map((x) => x.text),
+    ...(cp.verified_pitfalls ?? []),
+  ];
+  if (confirmed.length) sentences.push(`Already confirmed: ${confirmed.join(" ")}`);
+  const open = items.filter((x) => x.status === "unverified").map((x) => x.text);
+  if (open.length) sentences.push(`Still to prove with tests: ${open.join(" ")}`);
+  sentences.push(`Goal: ${cp.task.goal}`);
+  for (const inv of cp.verified_invariants ?? []) sentences.push(inv);
+  if (cp.continuation) {
+    sentences.push(`Approach: ${cp.continuation.approach}`);
+    sentences.push(`Start with: ${cp.continuation.next}`);
+  }
+  if (cp.task.write_paths?.length) sentences.push(`Only edit ${cp.task.write_paths.join(", ")}.`);
+  return sentences.join(" ");
+}
+
+/** Turn-1 renderer selected by `options.prompt_style` (default "plain"). No auto-enable from field presence. */
+export function renderTurn1(cp: CuratedCheckpoint): string {
+  switch (cp.options?.prompt_style ?? "plain") {
+    case "contract":
+      return renderExecuteContract(cp);
+    case "prose":
+      return renderProse(cp);
+    default:
+      return renderPlain(cp);
+  }
+}
+
 export function compileSteps(
   cp: CuratedCheckpoint,
   repo: { repo: boolean; head: string; branch: string; dirty: boolean },
@@ -48,14 +117,7 @@ export function compileSteps(
   const useThink = thinking !== "off";
 
   // Turn 1: User task + verified human invariants (no raw cites, no past asks).
-  const sections = [cp.task.goal];
-  if (cp.verified_invariants?.length) {
-    sections.push(`Hard constraints:\n${cp.verified_invariants.map((x) => `- ${x}`).join("\n")}`);
-  }
-  if (cp.verified_pitfalls?.length) {
-    sections.push(`Verified notes:\n${cp.verified_pitfalls.map((x) => `- ${x}`).join("\n")}`);
-  }
-  steps.push({ user: sections.join("\n\n") });
+  steps.push({ user: renderTurn1(cp) });
 
   // Turn 2: Real git state + real file reads.
   const orientCalls: Call[] = [
@@ -222,6 +284,8 @@ export async function compileCheckpoint(opts: {
     opts.checkpoint.options?.maxReadBytes ?? 48_000,
   );
   const effective: CuratedCheckpoint = { ...opts.checkpoint, files: selected };
+  const promptStyle: PromptStyle = effective.options?.prompt_style ?? "plain";
+  const turn1 = renderTurn1(effective);
   const repo = gitState(opts.cwd);
   const startMs = Date.now() - 3600e3;
   const steps = compileSteps(effective, repo, thinking);
@@ -236,6 +300,14 @@ export async function compileCheckpoint(opts: {
     thinking,
   });
 
+  // Stable across styles/efforts: only the real tool payload, never ids, timestamps or details.
+  const payloadSha256 = sha256(
+    messages
+      .filter((m) => m.role === "toolResult")
+      .map((m) => JSON.stringify(m.content))
+      .join("\n"),
+  );
+
   return {
     fork,
     source,
@@ -246,5 +318,9 @@ export async function compileCheckpoint(opts: {
     approxTokens: approxTokens(messages),
     messageCount: messages.length,
     gitRepo: repo.repo,
+    promptStyle,
+    turn1Chars: turn1.length,
+    turn1Sha256: sha256(turn1),
+    payloadSha256,
   };
 }

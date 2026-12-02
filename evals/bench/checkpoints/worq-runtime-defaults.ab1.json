@@ -1,0 +1,35 @@
+{
+  "schema_version": 2,
+  "task": {
+    "goal": "I need two issues fixed:\n1. I want to simplify the default model selection. This extension should just use whatever is the current model/ thinking in Pi session when spawning an agent (current picker pop up behavior should remain the same, just have the current session model/thinking as default). Configurable settings for SDK type should remain the same. I only want to configure custom harness/model/thinking for Plan, Execute, and Review. Configured options would replace the Pi session model/thinking as default. Simplify everything else.\n2. The midflight model/thinking level change doesn't appear to be working. When using the feature it queues the change but the queued change never triggers.",
+    "targets": ["src/agent.ts", "src/session.ts"],
+    "write_paths": ["src/", "test/", "docs/", "README.md"]
+  },
+  "recommended_thinking": "low",
+  "files": ["src/agent.ts", "src/session.ts"],
+  "baseline_cmd": "timeout 600 npm test 2>&1 | tail -n 25 | sed -E 's/ \\([0-9.]+ms\\)$//; /duration_ms/d'",
+  "verified_invariants": [
+    "Keep the launch picker pop-up behavior unchanged; only its preselected default changes.",
+    "Configurable settings for the SDK type stay the same.",
+    "Simplify everything else in default model and thinking selection."
+  ],
+  "verification_state": [
+    { "status": "verified", "text": "Working tree is clean at HEAD (git status above)." },
+    { "status": "verified", "text": "The test suite ran once at HEAD before any edit (output above); any failures in it pre-exist." },
+    { "status": "unverified", "text": "An agent spawned with no configuration uses the Pi session's current model and thinking." },
+    { "status": "unverified", "text": "The launch picker pop-up opens with the current session model and thinking preselected as its default." },
+    { "status": "unverified", "text": "Custom harness/model/thinking can be configured only for Plan, Execute, and Review." },
+    { "status": "unverified", "text": "A configured Plan, Execute, or Review option replaces the Pi session model/thinking as that role's default." },
+    { "status": "unverified", "text": "A queued midflight model/thinking change actually takes effect instead of staying queued." }
+  ],
+  "continuation": {
+    "goal": "Spawned agents default to the Pi session's current model and thinking, with custom configuration only for Plan, Execute, and Review, and queued midflight model/thinking changes take effect.",
+    "approach": "Trace how a spawn picks its model and thinking, make the Pi session's current values the default, and apply configured Plan/Execute/Review options on top; remove the other default-selection configuration; then trace a queued midflight change from where it is queued to where it should apply and make it apply; add tests for both and run npm test.",
+    "next": "Start in src/agent.ts (loaded above): find where a spawned agent's default model and thinking are chosen."
+  },
+  "orient_think": "Check git state, read agent + session.",
+  "closing_anchor": {
+    "think": "Files and baseline loaded.",
+    "say": "Context loaded: src/agent.ts, src/session.ts; baseline run above.\nNext: implement both fixes and verify."
+  }
+}

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { compileCheckpoint, writeForkedSession } from "./compile.ts";
 import { curateCheckpoint } from "./curate.ts";
-import type { CuratedCheckpoint, ThinkingLevel } from "./manifest.ts";
+import type { CuratedCheckpoint, PromptStyle, ThinkingLevel } from "./manifest.ts";
 import {
   approxTokens,
   dropPairs,
@@ -17,10 +17,12 @@ import {
 } from "./prune.ts";
 
 const USAGE = `Usage:
-  retcon curate --cwd <dir> --goal <text> [--remember <path>] [--out-dir <dir>] [--budget <bytes>] [--compile] [--start] [--json]
-  retcon compile --cwd <dir> [--checkpoint <file> | --goal <text> --files a,b] [--baseline <cmd>] [--thinking off|low|high|max] [--out-dir <dir>] [--json]
+  retcon curate --cwd <dir> --goal <text> [--remember <path>] [--out-dir <dir>] [--budget <bytes>] [--prompt-style plain|contract|prose] [--compile] [--start] [--json]
+  retcon compile --cwd <dir> [--checkpoint <file> | --goal <text> --files a,b] [--baseline <cmd>] [--thinking off|low|high|max] [--prompt-style plain|contract|prose] [--out-dir <dir>] [--json]
   retcon prune <session.jsonl> --cwd <dir> [--out-dir <dir>] [--refresh] [--keep-paths a,b] [--json]
   retcon start --cwd <dir> [same options as compile]`;
+
+const PROMPT_STYLES: PromptStyle[] = ["plain", "contract", "prose"];
 
 const argv = process.argv.slice(2);
 const cmd = argv[0];
@@ -29,6 +31,22 @@ const opt = (k: string) => {
   return i >= 0 ? argv[i + 1] : undefined;
 };
 const flag = (k: string) => argv.includes(`--${k}`);
+
+/** `--prompt-style`; undefined keeps whatever the checkpoint already specified. */
+function promptStyle(): PromptStyle | undefined {
+  const raw = opt("prompt-style");
+  if (raw === undefined) return undefined;
+  if (!PROMPT_STYLES.includes(raw as PromptStyle)) {
+    throw new Error(`Unknown --prompt-style ${raw} (expected ${PROMPT_STYLES.join("|")})`);
+  }
+  return raw as PromptStyle;
+}
+
+/** Apply the CLI prompt style on top of a checkpoint without dropping its other options. */
+function withPromptStyle(cp: CuratedCheckpoint): CuratedCheckpoint {
+  const style = promptStyle();
+  return style ? { ...cp, options: { ...cp.options, prompt_style: style } } : cp;
+}
 
 function readCheckpoint(): CuratedCheckpoint {
   const file = opt("checkpoint");
@@ -72,6 +90,7 @@ async function main() {
       model: opt("model"),
       maxReadBytes: opt("budget") ? Number(opt("budget")) : undefined,
     });
+    curated.checkpoint = withPromptStyle(curated.checkpoint);
     if (!flag("compile") && !flag("start")) {
       console.log(JSON.stringify(flag("json") ? curated : curated.checkpoint, null, 2));
       return;
@@ -94,7 +113,7 @@ async function main() {
   }
 
   if (cmd === "compile" || cmd === "start") {
-    const checkpoint = readCheckpoint();
+    const checkpoint = withPromptStyle(readCheckpoint());
     const result = await compileCheckpoint({
       cwd,
       checkpoint,
