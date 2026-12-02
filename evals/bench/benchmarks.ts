@@ -76,13 +76,15 @@ export const BENCHES: Bench[] = [
       const midflight = /^\s*(✔|ok \d+ -) hidden: a queued midflight/m.test(raw);
       const hiddenHang = /__exit=124/.test(raw);
       const hiddenPass = Number(inherit) + Number(midflight);
-      // The reporter's own pass count: a mismatch means the per-test parse drifted.
-      const summaryPass = Number(/ℹ pass (\d+)/.exec(raw)?.[1] ?? 0);
+      // The reporter's own pass count: a mismatch means the per-test parse drifted. Node prints the
+      // spec form (ℹ) on a TTY and TAP (#) through a pipe, so accept both or the count is always 0.
+      const summaryPass = Number(/(ℹ|#) pass (\d+)/.exec(raw)?.[2] ?? 0);
       const legacy = Number(sh(ws, "grep -rEo 'fallbackModel|fallback\\(' src | wc -l").out.trim());
       return {
         hiddenPass, hiddenTotal: 2, inherit, midflight, hiddenHang,
         ...(hiddenPass !== summaryPass ? { gradeNote: `per-test parse ${hiddenPass} != reported pass ${summaryPass}` } : {}),
-        fallbackRefs: legacy, suiteGreen: suite.ok && /ℹ fail 0/.test(suite.out), typecheck: tsc.ok,
+        // Same reporter drift: the grading shell is a pipe, so the suite summary is usually TAP.
+        fallbackRefs: legacy, suiteGreen: suite.ok && /(ℹ|#) fail 0/.test(suite.out), typecheck: tsc.ok,
       };
     },
   },
