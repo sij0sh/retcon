@@ -1,10 +1,9 @@
 #!/usr/bin/env node
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { compileCheckpoint, writeForkedSession } from "./compile.ts";
-import { curateCheckpoint } from "./curate.ts";
 import type { CuratedCheckpoint, PromptStyle, ThinkingLevel } from "./manifest.ts";
 import {
   approxTokens,
@@ -17,7 +16,6 @@ import {
 } from "./prune.ts";
 
 const USAGE = `Usage:
-  retcon curate --cwd <dir> --goal <text> [--remember <path>] [--out-dir <dir>] [--budget <bytes>] [--prompt-style plain|contract|prose] [--compile] [--start] [--json]
   retcon compile --cwd <dir> [--checkpoint <file> | --goal <text> --files a,b] [--baseline <cmd>] [--thinking off|low|high|max] [--prompt-style plain|contract|prose] [--out-dir <dir>] [--json]
   retcon prune <session.jsonl> --cwd <dir> [--out-dir <dir>] [--refresh] [--keep-paths a,b] [--json]
   retcon start --cwd <dir> [same options as compile]`;
@@ -78,39 +76,6 @@ async function main() {
   }
   const cwd = resolve(opt("cwd") ?? process.cwd());
   const outDir = resolve(opt("out-dir") ?? mkdtempSync(join(tmpdir(), "retcon-")));
-
-  if (cmd === "curate") {
-    const goal = opt("goal");
-    if (!goal) throw new Error("curate requires --goal <text>");
-    const curated = await curateCheckpoint({
-      cwd,
-      goal,
-      rememberDir: opt("remember"),
-      provider: opt("provider"),
-      model: opt("model"),
-      maxReadBytes: opt("budget") ? Number(opt("budget")) : undefined,
-    });
-    curated.checkpoint = withPromptStyle(curated.checkpoint);
-    if (!flag("compile") && !flag("start")) {
-      console.log(JSON.stringify(flag("json") ? curated : curated.checkpoint, null, 2));
-      return;
-    }
-    const compiled = await compileCheckpoint({
-      cwd,
-      checkpoint: curated.checkpoint,
-      outDir,
-      provider: opt("provider"),
-      model: opt("model"),
-      thinking: opt("thinking") as ThinkingLevel | undefined,
-    });
-    writeFileSync(join(outDir, "curated.json"), JSON.stringify(curated, null, 2));
-    if (flag("start")) {
-      const child = spawnSync("pi", ["--session", compiled.fork], { cwd, stdio: "inherit" });
-      process.exit(child.status ?? 0);
-    }
-    console.log(flag("json") ? JSON.stringify({ ...compiled, curator: curated.stats }, null, 2) : compiled.fork);
-    return;
-  }
 
   if (cmd === "compile" || cmd === "start") {
     const checkpoint = withPromptStyle(readCheckpoint());

@@ -6,8 +6,6 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
 import { compileCheckpoint, renderTurn1 } from "../src/compile.ts";
-import { isFileWrite } from "../evals/bench/analyze-continuation.ts";
-import { curateCheckpoint } from "../src/curate.ts";
 import { selectFiles, type CuratedCheckpoint } from "../src/manifest.ts";
 import {
   dropPairs,
@@ -21,7 +19,7 @@ import {
 } from "../src/prune.ts";
 
 const ROOT = resolve(import.meta.dirname, "..");
-const FIXTURE = join(ROOT, "fixture", "base");
+const FIXTURE = join(ROOT, "test", "fixtures", "repo");
 const BIN = join(ROOT, "bin", "retcon");
 
 function mkTmp(prefix = "retcon-test-"): string {
@@ -62,10 +60,6 @@ test("manifest: selectFiles enforces budget, deduplicates, and preserves up to 2
   assert.ok(omitted.includes("src/nonexistent.js"));
   assert.ok(omitted.includes("src/invoice.js"));
   assert.ok(bytes > 0);
-});
-
-test("curate: module loads and exports curateCheckpoint", () => {
-  assert.equal(typeof curateCheckpoint, "function");
 });
 
 test("prune: supersededIds drops earlier reads but never drops edit/write pairs", () => {
@@ -347,17 +341,6 @@ test("compile: rendered contract and prose expose no harness seams", () => {
     assert.doesNotMatch(text, seams, style);
   }
   assert.doesNotMatch(renderTurn1({ ...CONTRACT_FIELDS, options: { prompt_style: "prose" } }), /[#[]/);
-});
-
-test("isFileWrite: heredoc/redirection/tee vs /tmp exclusions", () => {
-  const seeded = new Set(["src/agent.ts", "src/session.ts"]);
-  assert.equal(isFileWrite("cat > src/agent.ts <<'EOF'\nhello\nEOF", seeded), true);
-  assert.equal(isFileWrite("printf 'x' > src/agent.ts", seeded), true);
-  assert.equal(isFileWrite("echo hi >> src/session.ts", seeded), true);
-  assert.equal(isFileWrite("tee src/agent.ts", seeded), true);
-  assert.equal(isFileWrite("cat > /tmp/x.ts", seeded), false);
-  assert.equal(isFileWrite("cat > /dev/null", seeded), false);
-  assert.equal(isFileWrite("rg -n foo src/agent.ts", seeded), false);
 });
 
 test("cli: --prompt-style selects the renderer and rejects unknown values", () => {
