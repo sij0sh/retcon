@@ -227,6 +227,8 @@ function fallbackManifest({ input, leads, candidates, reason }) {
 
 function validateLive(obj) {
   if (!obj || typeof obj !== "object" || !Array.isArray(obj.verdicts) || !Array.isArray(obj.files)) return null;
+  if (!Array.isArray(obj.dropped)) return null;
+  if (!Array.isArray(obj.closing_anchor) || obj.closing_anchor.length < 1 || obj.closing_anchor.length > 6) return null;
   for (const v of obj.verdicts) {
     if (!v || !VERDICTS.includes(v.verdict) || typeof v.cite !== "string") return null;
   }
@@ -276,18 +278,48 @@ async function liveRefine({ input, leads, candidates }) {
     settingsManager: SettingsManager.inMemory({ compaction: { enabled: false }, retry: { enabled: true } }),
   });
   const prompt =
+    `You refine a deterministic remember evidence packet into a tight build checkpoint. Output JSON ONLY (no markdown, no commentary).
+` +
     `Goal: ${goalOf(input)}\n` +
     `Budget bytes: ${BUDGET}\n` +
-    `Leads:\n${JSON.stringify(leads.slice(0, 20), null, 1).slice(0, 6000)}\n` +
-    `Candidates:\n${JSON.stringify(candidates.slice(0, 20), null, 1).slice(0, 4000)}\n` +
-    `Return ONLY the JSON object {verdicts,dropped,files,closing_anchor,budget}.`;
+    `Leads (each has "cite" and "text"):\n${JSON.stringify(leads.slice(0, 20)).slice(0, 6000)}\n` +
+    `Candidates (each has "path" and byte size):\n${JSON.stringify(candidates.slice(0, 20)).slice(0, 4000)}\n` +
+    `Rules:\n` +
+    `1. VERDICTS. Classify EVERY input lead as exactly one of ACTIVE_CONSTRAINT | SUPERSEDED | PRIOR_ASK | NOISE. ` +
+    `ACTIVE_CONSTRAINT = still true at HEAD, worker must obey it. SUPERSEDED = a later commit/fix/decision overturned it. ` +
+    `PRIOR_ASK = an earlier user request on the same feature, not a constraint. NOISE = env/harness chatter, raw dumps without a conclusion, duplicates. ` +
+    `Keep 1-3 survivors max; put every other lead's cite in "dropped".\n` +
+    `2. FILES. Pick the exact files list that fits the budget (default 48000 bytes). Output ONLY objects {"path": "..."} ` +
+    `with optional {"limit": <lines>} or {"offset": <line>, "limit": <lines>} for range reads of giant files. Never invent file contents.\n` +
+    `3. ANCHOR. "closing_anchor" must be an array of 4-6 factual strings (each max 200 chars): current state, observed baseline/test outcome, ` +
+    `verified constraints, entry points. No speculation, no edit plans.\n` +
+    `4. BUDGET. "budget" must be {"bytes": <sum of picked file bytes>, "cap": ${BUDGET}}.\n` +
+    `Return ONLY this exact JSON shape, no extra keys:\n` +
+    `{"verdicts": [{"cite": "<cite>", "verdict": "ACTIVE_CONSTRAINT", "one_line": "why it still binds, one line"}], ` +
+    `"dropped": ["<cite of every SUPERSEDED|PRIOR_ASK|NOISE lead>"], ` +
+    `"files": [{"path": "scripts/helper/cite.py", "limit": 120}], ` +
+    `"closing_anchor": ["4-6 factual bullets"], "budget": {"bytes": 12345, "cap": ${BUDGET}}}`;
   try {
     const run = session.prompt(prompt);
-    const res = await Promise.race([
+    await Promise.race([
       run,
       new Promise((_, rej) => setTimeout(() => rej(new Error(`live call timed out after ${TIMEOUT_S}s`)), TIMEOUT_S * 1000)),
     ]);
-    const text = typeof res === "string" ? res : (res?.text ?? JSON.stringify(res));
+    // prompt() resolves void; the answer lives in session.messages (assistant role).
+    const msgs = session.messages ?? [];
+    const textOf = (m) => {
+      const c = m?.content ?? m?.text ?? "";
+      if (typeof c === "string") return c;
+      if (Array.isArray(c)) return c.filter((b) => b && (b.type === "text" || typeof b.text === "string")).map((b) => b.text).join("\n");
+      return "";
+    };
+    const assistants = msgs.filter((m) => m && m.role === "assistant");
+    const text = assistants.map(textOf).filter(Boolean).join("\n");
+    if (!text) {
+      const last = assistants[assistants.length - 1];
+      const why = last?.errorMessage ? ` (${last.stopReason ?? "error"}: ${String(last.errorMessage).slice(0, 200)})` : "";
+      throw new Error(`live model returned no assistant text${why}`);
+    }
     const m = text.match(/\{[\s\S]*\}/);
     if (!m) throw new Error("live model returned no JSON object");
     const parsed = validateLive(JSON.parse(m[0]));

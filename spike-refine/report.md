@@ -1,4 +1,39 @@
-# report.md — Remember-alone vs Remember+refine (spike baseline)
+# report.md — Remember-alone vs Remember+refine (spike)
+
+## Live A/B result (2026-12-03, substitute model)
+
+Frozen string `mistral/deepseek-v4-1-flash-1017` could NOT run live — three hard blocks:
+
+- `mistral`: no key in `~/.pi/agent/auth.json` (only `commandcode`, `command-code-2`, `meta`). Needs `/login`.
+- `commandcode/deepseek/deepseek-v4.1-flash`: 429 weekly usage limit, resets 2026-12-06.
+- `command-code-2/...`: 400 insufficient credits.
+
+Live below ran on **`meta/muse-spark-1.3-contributor` low** (only working route).
+It validates the refine *contract*, NOT DeepSeek verdict quality.
+Runner fixes made during the run (committed in `run-refine.mjs`):
+`session.prompt()` resolves void → read `session.messages` assistant text;
+send the full verdict/file/anchor/budget contract in the live prompt;
+surface `stopReason/errorMessage` on empty answers.
+
+Arm A: `remember investigate --layer raw --format json` per topic (5/5/6/5 leads).
+Arm B: wrapped `{goal, remember: armA, candidates}` (6 each: 3 gold + 3 fixed distractors) →
+`run-refine.mjs --live --thinking low --cwd <remember-checkout>` → `bin/retcon compile --cwd <remember-checkout>`.
+
+| id | refined | coverage | files vs gold | bytes (cap 48000) | compile |
+|---|---|---|---|---|---|
+| T1 curator-model-switch | true | 5/5 exact | 3/3 exact | 32644 | exit 0, real reads |
+| T2 journal-transient | true | 5/5 exact | 3/3 exact | 23317 | exit 0, real reads |
+| T3 manifest-preflight | true | 6/6 exact | 2/3 — missed `runtime.py`, avoided the giant instead of ranging it | 23334 | exit 0, real reads |
+| T4 cite-envelope | true | 5/5 exact | 3/3 exact | 17778 | exit 0, real reads |
+
+Wall 10–31s per topic, single Instruct call each. Coverage = every input lead in exactly one of `verdicts`/`dropped`, no extras (checked against runner normalization).
+
+## Verdict vs promote/kill gate
+
+- **Contract: PROVEN.** 4/4 `refined:true`, exact coverage, 4/4 compile exit 0, 3/4 exact gold file sets, 4/4 under budget. T3 exposes a real weakness: the model dodges the 56KB `runtime.py` instead of emitting `{offset,limit}` ranges — file-picking prompt needs range-pressure before any `src/` build.
+- **DeepSeek verdict: PENDING.** Re-run Arm B verbatim with `--model mistral/deepseek-v4-1-flash-1017` after `/login` (or after 2026-12-06 on `commandcode/deepseek/deepseek-v4.1-flash`). Promote to `src/refine.ts` iff DeepSeek Arm B wins on ≥3/4 topics.
+
+## Fallback baseline (refined:false — plumbing only)
 
 Status: **plumbing proven, accuracy pending live model run.** All fallback
 numbers below are `refined:false` (deterministic, excluded from accuracy per
