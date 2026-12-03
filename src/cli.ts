@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { compileCheckpoint, writeForkedSession } from "./compile.ts";
-import type { CuratedCheckpoint, PromptStyle, ThinkingLevel } from "./manifest.ts";
+import { validateCheckpoint, type CuratedCheckpoint, type PromptStyle, type ThinkingLevel } from "./manifest.ts";
 import {
   approxTokens,
   dropPairs,
@@ -48,15 +48,15 @@ function withPromptStyle(cp: CuratedCheckpoint): CuratedCheckpoint {
 
 function readCheckpoint(): CuratedCheckpoint {
   const file = opt("checkpoint");
-  if (file) return JSON.parse(readFileSync(file, "utf8")) as CuratedCheckpoint;
+  if (file) return validateCheckpoint(JSON.parse(readFileSync(file, "utf8")));
   if (!process.stdin.isTTY && !opt("goal")) {
-    return JSON.parse(readFileSync(0, "utf8")) as CuratedCheckpoint;
+    return validateCheckpoint(JSON.parse(readFileSync(0, "utf8")));
   }
   const goal = opt("goal");
   if (!goal) throw new Error("Supply --checkpoint <file>, pipe JSON on stdin, or pass --goal <text>");
   const files = (opt("files") ?? "").split(",").map((s) => s.trim()).filter(Boolean);
   const thinking = (opt("thinking") as ThinkingLevel | undefined) ?? "low";
-  return {
+  return validateCheckpoint({
     schema_version: 2,
     task: { goal, targets: files },
     recommended_thinking: thinking,
@@ -66,7 +66,7 @@ function readCheckpoint(): CuratedCheckpoint {
       say: `Context loaded.\n- Files read: ${files.join(", ") || "(none)"}\n\nTask: ${goal}\nNext: implement and verify.`,
     },
     options: { maxReadBytes: opt("budget") ? Number(opt("budget")) : undefined },
-  };
+  });
 }
 
 async function main() {

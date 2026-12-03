@@ -1,6 +1,6 @@
 {
   "name": "retcon",
-  "version": "0.1.10",
+  "version": "0.1.11",
   "private": true,
   "type": "module",
   "description": "Deterministic synthetic memory compiler for coding agent sessions.",
@@ -16,7 +16,7 @@
     "./manifest": "./src/manifest.ts"
   },
   "scripts": {
-    "test": "node --experimental-strip-types --test test/retcon.test.ts"
+    "test": "node --experimental-strip-types --no-warnings --test test/*.test.ts"
   },
   "dependencies": {
     "@earendil-works/pi-coding-agent": "^1.7.0"

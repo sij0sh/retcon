@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { selectFiles, type CuratedCheckpoint, type PromptStyle, type ThinkingLevel } from "./manifest.ts";
+import { selectFiles, validateCheckpoint, type CuratedCheckpoint, type PromptStyle, type ThinkingLevel } from "./manifest.ts";
 import { approxTokens, type Msg } from "./prune.ts";
 
 export const DEFAULT_PROVIDER = "commandcode";
@@ -277,6 +277,7 @@ export async function compileCheckpoint(opts: {
   model?: string;
   thinking?: ThinkingLevel;
 }) {
+  validateCheckpoint(opts.checkpoint);
   const thinking = opts.thinking ?? opts.checkpoint.recommended_thinking ?? DEFAULT_THINKING;
   const { selected, omitted, bytes } = selectFiles(
     opts.cwd,
