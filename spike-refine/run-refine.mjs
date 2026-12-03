@@ -26,9 +26,10 @@
  * refine block; compile reads files/closing_anchor directly).
  * Diagnostics on stderr: {model,thinking,live,wallMs,tok_s,bytes,reason}.
  */
-import { existsSync, statSync } from "node:fs";
+import { existsSync, statSync, writeFileSync, openSync, closeSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
+import { execFile, spawn } from "node:child_process";
 
 const VERDICTS = ["ACTIVE_CONSTRAINT", "SUPERSEDED", "PRIOR_ASK", "NOISE"];
 
@@ -239,7 +240,69 @@ function validateLive(obj) {
   return obj;
 }
 
+async function liveViaCli(prompt) {
+  // mistral-vibe (vibe CLI tether) is an extension-registered provider: the
+  // bare-SDK ModelRuntime in this spike cannot see it, so route through the
+  // real `pi` CLI which loads user packages. Same single-Instruct contract.
+  const args = [
+    "-p", "--no-session", "--no-tools", "--no-skills", "--no-mcp",
+    "--no-context-files", "--model", MODEL, "--thinking", THINKING,
+    "--system-prompt", "Output JSON ONLY per the refine contract. No tools, no commentary.",
+  ];
+  // NOTE: the prompt goes via a temp FILE on stdin, not execFile `input`:
+  // a Node-written stdin pipe hangs this provider stack; file-backed stdin
+  // (the same shape as shell `< file`, verified working) does not.
+  const tmp = join(tmpdir(), `refine-prompt-${process.pid}-${Date.now()}.txt`);
+  writeFileSync(tmp, prompt);
+  const fd = openSync(tmp, "r");
+  const out = await new Promise((resolve, reject) => {
+    const child = spawn("pi", args, { timeout: TIMEOUT_S * 1000, stdio: [fd, "pipe", "pipe"] });
+    let stdout = "", stderr = "";
+    child.stdout.on("data", (d) => { stdout += d; if (stdout.length > 4 * 1024 * 1024) child.kill(); });
+    child.stderr.on("data", (d) => { stderr += d; });
+    child.on("error", (e) => { try { closeSync(fd); } catch {} try { unlinkSync(tmp); } catch {} reject(e); });
+    child.on("close", (code) => {
+      try { closeSync(fd); } catch {}
+      try { unlinkSync(tmp); } catch {}
+      if (code === 0) resolve(stdout);
+      else reject(new Error(`pi CLI failed: exit ${code}${stderr ? ` | ${String(stderr).slice(0, 300)}` : ""}`));
+    });
+  });
+  const m = out.match(/\{[\s\S]*\}/);
+  if (!m) throw new Error("live model returned no JSON object");
+  const parsed = validateLive(JSON.parse(m[0]));
+  if (!parsed) throw new Error("live model JSON failed refine-contract validation");
+  return parsed;
+}
+
+function buildPrompt({ input, leads, candidates }) {
+  const prompt =
+    `You refine a deterministic remember evidence packet into a tight build checkpoint. Output JSON ONLY (no markdown, no commentary).
+` +
+    `Goal: ${goalOf(input)}\n` +
+    `Budget bytes: ${BUDGET}\n` +
+    `Leads (each has "cite" and "text"):\n${JSON.stringify(leads.slice(0, 20)).slice(0, 6000)}\n` +
+    `Candidates (each has "path" and byte size):\n${JSON.stringify(candidates.slice(0, 20)).slice(0, 4000)}\n` +
+    `Rules:\n` +
+    `1. VERDICTS. Classify EVERY input lead as exactly one of ACTIVE_CONSTRAINT | SUPERSEDED | PRIOR_ASK | NOISE. ` +
+    `ACTIVE_CONSTRAINT = still true at HEAD, worker must obey it. SUPERSEDED = a later commit/fix/decision overturned it. ` +
+    `PRIOR_ASK = an earlier user request on the same feature, not a constraint. NOISE = env/harness chatter, raw dumps without a conclusion, duplicates. ` +
+    `Keep 1-3 survivors max; put every other lead's cite in "dropped".\n` +
+    `2. FILES. Pick the exact files list that fits the budget (default 48000 bytes). Output ONLY objects {"path": "..."} ` +
+    `with optional {"limit": <lines>} or {"offset": <line>, "limit": <lines>} for range reads of giant files. Never invent file contents.\n` +
+    `3. ANCHOR. "closing_anchor" must be an array of 4-6 factual strings (each max 200 chars): current state, observed baseline/test outcome, ` +
+    `verified constraints, entry points. No speculation, no edit plans.\n` +
+    `4. BUDGET. "budget" must be {"bytes": <sum of picked file bytes>, "cap": ${BUDGET}}.\n` +
+    `Return ONLY this exact JSON shape, no extra keys:\n` +
+    `{"verdicts": [{"cite": "<cite>", "verdict": "ACTIVE_CONSTRAINT", "one_line": "why it still binds, one line"}], ` +
+    `"dropped": ["<cite of every SUPERSEDED|PRIOR_ASK|NOISE lead>"], ` +
+    `"files": [{"path": "scripts/helper/cite.py", "limit": 120}], ` +
+    `"closing_anchor": ["4-6 factual bullets"], "budget": {"bytes": 12345, "cap": ${BUDGET}}}`;
+  return prompt;
+}
+
 async function liveRefine({ input, leads, candidates }) {
+  if (PROVIDER === "mistral-vibe") return liveViaCli(buildPrompt({ input, leads, candidates }));
   // Same SDK shape as retcon src/curate.ts + scripts/curate.mjs:367-401.
   const mod = await import("@earendil-works/pi-coding-agent");
   const { ModelRuntime, createAgentSession, SessionManager, SettingsManager, createExtensionRuntime } = mod;
@@ -277,28 +340,7 @@ async function liveRefine({ input, leads, candidates }) {
     customTools: [],
     settingsManager: SettingsManager.inMemory({ compaction: { enabled: false }, retry: { enabled: true } }),
   });
-  const prompt =
-    `You refine a deterministic remember evidence packet into a tight build checkpoint. Output JSON ONLY (no markdown, no commentary).
-` +
-    `Goal: ${goalOf(input)}\n` +
-    `Budget bytes: ${BUDGET}\n` +
-    `Leads (each has "cite" and "text"):\n${JSON.stringify(leads.slice(0, 20)).slice(0, 6000)}\n` +
-    `Candidates (each has "path" and byte size):\n${JSON.stringify(candidates.slice(0, 20)).slice(0, 4000)}\n` +
-    `Rules:\n` +
-    `1. VERDICTS. Classify EVERY input lead as exactly one of ACTIVE_CONSTRAINT | SUPERSEDED | PRIOR_ASK | NOISE. ` +
-    `ACTIVE_CONSTRAINT = still true at HEAD, worker must obey it. SUPERSEDED = a later commit/fix/decision overturned it. ` +
-    `PRIOR_ASK = an earlier user request on the same feature, not a constraint. NOISE = env/harness chatter, raw dumps without a conclusion, duplicates. ` +
-    `Keep 1-3 survivors max; put every other lead's cite in "dropped".\n` +
-    `2. FILES. Pick the exact files list that fits the budget (default 48000 bytes). Output ONLY objects {"path": "..."} ` +
-    `with optional {"limit": <lines>} or {"offset": <line>, "limit": <lines>} for range reads of giant files. Never invent file contents.\n` +
-    `3. ANCHOR. "closing_anchor" must be an array of 4-6 factual strings (each max 200 chars): current state, observed baseline/test outcome, ` +
-    `verified constraints, entry points. No speculation, no edit plans.\n` +
-    `4. BUDGET. "budget" must be {"bytes": <sum of picked file bytes>, "cap": ${BUDGET}}.\n` +
-    `Return ONLY this exact JSON shape, no extra keys:\n` +
-    `{"verdicts": [{"cite": "<cite>", "verdict": "ACTIVE_CONSTRAINT", "one_line": "why it still binds, one line"}], ` +
-    `"dropped": ["<cite of every SUPERSEDED|PRIOR_ASK|NOISE lead>"], ` +
-    `"files": [{"path": "scripts/helper/cite.py", "limit": 120}], ` +
-    `"closing_anchor": ["4-6 factual bullets"], "budget": {"bytes": 12345, "cap": ${BUDGET}}}`;
+  const prompt = buildPrompt({ input, leads, candidates });
   try {
     const run = session.prompt(prompt);
     await Promise.race([

@@ -1,6 +1,38 @@
 # report.md — Remember-alone vs Remember+refine (spike)
 
-## Live A/B result (2026-12-03, substitute model)
+## Live A/B result (2026-12-03, DeepSeek via mistral-vibe — the real frozen model)
+
+Route: `mistral-vibe/deepseek-v4-1-flash-1017` low through the `pi-mistral-vibe-tether`
+extension (vibe CLI auth). The spike runner cannot see extension providers
+through bare-SDK `ModelRuntime`, so `liveRefine` shells to the real `pi` CLI
+(`-p --no-session --no-tools --no-skills --no-mcp --no-context-files`)
+with the prompt on file-backed stdin — a Node-written stdin pipe hangs the
+tether stack, large argv also hangs; shell `< file` shape verified working.
+Same single-Instruct contract, same prompt builder as the SDK path.
+
+| id | refined | kept/dropped | files vs gold | bytes | compile |
+|---|---|---|---|---|---|
+| T1 curator-model-switch | true | 2/3, on-point (TAP grading path, determinism) | 3/3 exact | 32644 | exit 0, real reads |
+| T2 journal-transient | true | 0/5 — model claims no lead constrains journal isolation | 0/3 (generic infra files) | 23317 | exit 0, real reads |
+| T3 manifest-preflight | true | 3/3, substantive scope/determinism keeps | 0/3, missed manifest.py+runtime.py (but used a `{limit:120}` range read) | 34394 | exit 0, real reads |
+| T4 cite-envelope | true | 3/2, kept the B-1 thinking-fallback baseline | 1/3 (cite.py + genuinely topical envelope.py, runtime.md) | 17778 | exit 0, real reads |
+
+Wall ~12s per topic. Coverage exact 4/4 (every lead in exactly one of
+`verdicts`/`dropped`, no cite in both, no extras). Verdict prose is specific
+(cites commits, states what binds). Weak legs: T2 keeps zero survivors
+(contract says 1-3 max, zero violates the letter) and T3/T4 file selection
+diverges from golds.
+
+## Verdict vs promote/kill gate (DeepSeek)
+
+Gate was ≥3/4 topic wins for promotion to `src/refine.ts`. Score: T1 clear
+win, T4 substantive win, T2/T3 fail on the file leg → **2/4: KILL — do not
+promote.** The machinery is proven (contract + compile legs green on two
+models); DeepSeek's judgment is sharp on verdicts but unreliable on file
+picking, and the 0-survivor case needs a contract fix. Spike stays as the
+record; no `src/` changes.
+
+## Earlier live run (substitute model, kept for history)
 
 Frozen string `mistral/deepseek-v4-1-flash-1017` could NOT run live — three hard blocks:
 
