@@ -24,7 +24,19 @@ async function readBody(req: IncomingMessage): Promise<string> {
 function toRequest(body: any, req: IncomingMessage): CompileRequest {
   if (body && typeof body === "object" && "checkpoint" in body) {
     if (typeof body.cwd !== "string") throw Object.assign(new Error("cwd required"), { status: 400 });
-    return { cwd: body.cwd, checkpoint: body.checkpoint, target: body.target, outDir: body.outDir, format: body.format };
+    return {
+      cwd: body.cwd,
+      checkpoint: body.checkpoint,
+      target: body.target,
+      outDir: body.outDir,
+      format: body.format,
+      tail: body.tail,
+      tailPrune: body.tailPrune,
+      maxTailTokens: body.maxTailTokens,
+      refreshTailReads: body.refreshTailReads,
+      includeGitDiff: body.includeGitDiff,
+      parentSession: body.parentSession,
+    };
   }
   const h = (k: string) => {
     const v = req.headers[`x-retcon-${k}`];

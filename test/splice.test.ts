@@ -5,12 +5,14 @@ import { join, resolve } from "node:path";
 import test from "node:test";
 import {
   compileSession,
+  compileSteps,
   editedPaths,
   hasOrphanedToolResult,
   lastThought,
   pairIntegrity,
   prepareTail,
   rebaseMessages,
+  refreshTailReads,
   tailRounds,
   type CuratedCheckpoint,
   type Msg,
@@ -134,15 +136,83 @@ test("compileSession: tail spliced after prefix, tail-edited files not pre-read,
   assert.ok(readdirSync(join(outDir, "sessions", "fork")).length === 1);
 });
 
-test("core never imports plugins; plugins import core only via its public index", () => {
+test("splice: plaintext normalizes thinkingSignature and strips foreign redacted_thinking", () => {
+  const raw: Msg[] = [
+    user("check"),
+    {
+      role: "assistant",
+      content: [
+        { type: "thinking", thinking: "real thought", thinkingSignature: "foreign_sig" },
+        { type: "redacted_thinking", data: "opaque" },
+        { type: "text", text: "answer" },
+      ],
+      stopReason: "stop",
+      timestamp: 100,
+    },
+  ];
+  const r = prepareTail(raw, { dialect: "plaintext_inject" });
+  assert.equal(r.report.strippedThinking, 1);
+  const content = r.messages[1].content;
+  assert.equal(content.length, 2);
+  assert.equal(content[0].thinkingSignature, "reasoning_content");
+  assert.equal(content[0].thinking, "real thought");
+});
+
+test("splice: maxTailTokens drops oldest complete rounds while keeping final round", () => {
+  const r = prepareTail(TAIL, { dialect: "plaintext_inject", maxTailTokens: 20 });
+  assert.equal(r.messages[0].content[0].text, "make tax round half-even");
+  assert.equal(r.messages.at(-1)!.content.at(-1).text, "Done: tax rounds half-even.");
+});
+
+test("splice: refreshTailReads refreshes unedited reads and skips reads before a tail edit", async () => {
+  const raw: Msg[] = [
+    user("check both"),
+    ...call("read", { path: "src/money.js" }),
+    ...call("read", { path: "src/tax.js" }),
+    ...call("edit", { path: "src/tax.js", edits: [] }),
+    done("done"),
+  ];
+  const refreshedPaths: string[] = [];
+  const res = await refreshTailReads(raw, {
+    cwd: FIXTURE,
+    runner: {
+      async execute(c) {
+        refreshedPaths.push((c.args as { path: string }).path);
+        return { content: [{ type: "text", text: "FRESH" }], isError: false };
+      },
+    },
+  });
+  assert.deepEqual(refreshedPaths, ["src/money.js"]);
+  assert.deepEqual(res.changed, ["src/money.js"]);
+  const moneyResult = res.messages.find((m) => m.role === "toolResult" && m.toolCallId === raw[1].content[0].id);
+  const taxResult = res.messages.find((m) => m.role === "toolResult" && m.toolCallId === raw[3].content[0].id);
+  assert.equal(moneyResult?.content[0].text, "FRESH");
+  assert.equal(taxResult?.content[0].text, "ok");
+});
+
+test("ir: compileSteps includeGitDiff adds bounded diff excluding tail-edited paths", () => {
+  const steps = compileSteps(
+    CP,
+    { repo: true, head: "abcdef1234", branch: "main", dirty: true },
+    "low",
+    { includeGitDiff: { maxBytes: 4096 }, excludeDiffPaths: ["src/tax.js"] },
+  );
+  const orient = steps[1] as { calls?: Array<{ tool: string; args: { command?: string } }> };
+  const diffCall = orient.calls?.find((c) => c.tool === "bash" && c.args.command?.includes("git diff"));
+  assert.ok(diffCall, "expected git diff bash call");
+  assert.ok(diffCall.args.command!.includes(":(exclude)src/tax.js"));
+  assert.ok(diffCall.args.command!.includes("head -c 4096"));
+});
+
+test("purity: core has zero references to pi-splice/pi-ledger and no pi extension manifest", () => {
   const files = (readdirSync(join(ROOT, "src"), { recursive: true }) as string[]).filter((f) => f.endsWith(".ts"));
   for (const f of files) {
     const src = readFileSync(join(ROOT, "src", f), "utf8");
+    assert.ok(!/pi-splice|pi-ledger/.test(src), `${f} references pi-splice or pi-ledger`);
     const imports = [...src.matchAll(/from "(\.[^"]+)"/g)].map((m) => m[1]);
-    if (f.startsWith("plugins/")) {
-      for (const i of imports.filter((x) => x.startsWith("../../"))) assert.equal(i, "../../index.ts", `${f}: ${i}`);
-    } else {
-      assert.ok(!imports.some((i) => /(^|\/)plugins\//.test(i)), `${f} imports a plugin`);
-    }
+    assert.ok(!imports.some((i) => /(^|\/)plugins\//.test(i)), `${f} imports a plugin`);
   }
+  const pkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
+  assert.equal(pkg.pi, undefined, "retcon package.json must not declare a pi extension");
+  assert.ok(!/pi-splice|pi-ledger/.test(JSON.stringify(pkg)), "package.json must not reference pi-splice or pi-ledger");
 });

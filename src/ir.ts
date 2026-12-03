@@ -102,16 +102,50 @@ export function renderTurn1(cp: CuratedCheckpoint): string {
   }
 }
 
-export function compileSteps(cp: CuratedCheckpoint, repo: GitState, thinking: ThinkingLevel): TurnPlan {
+export interface CompileStepsOptions {
+  /** Include a bounded `git diff` call in Turn 2 when `repo.dirty` is true. */
+  includeGitDiff?: boolean | { maxBytes?: number };
+  /** Repo-relative paths to exclude from the Turn 2 git diff (e.g. paths edited in a spliced tail). */
+  excludeDiffPaths?: string[];
+}
+
+const shellQuote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
+
+export function compileSteps(
+  cp: CuratedCheckpoint,
+  repo: GitState,
+  thinking: ThinkingLevel,
+  opts?: CompileStepsOptions,
+): TurnPlan {
   const steps: Step[] = [];
   const useThink = thinking !== "off";
 
   // Turn 1: User task + verified human invariants (no raw cites, no past asks).
   steps.push({ user: renderTurn1(cp) });
 
-  // Turn 2: Real git state + real file reads.
+  // Turn 2: Real git state + optional bounded diff + real file reads.
+  const diffCalls: Call[] = [];
+  if (repo.repo && repo.dirty && opts?.includeGitDiff) {
+    const maxBytes =
+      typeof opts.includeGitDiff === "object" &&
+      typeof opts.includeGitDiff.maxBytes === "number" &&
+      opts.includeGitDiff.maxBytes > 0
+        ? Math.floor(opts.includeGitDiff.maxBytes)
+        : 12_000;
+    const excludes = (opts.excludeDiffPaths ?? [])
+      .map((p) => p.replace(/^\.\//, "").trim())
+      .filter(Boolean);
+    const pathspec = excludes.length
+      ? ` -- . ${excludes.map((p) => shellQuote(`:(exclude)${p}`)).join(" ")}`
+      : "";
+    diffCalls.push({
+      tool: "bash",
+      args: { command: `git diff --stat${pathspec} && git diff --no-color${pathspec} | head -c ${maxBytes}` },
+    });
+  }
   const orientCalls: Call[] = [
     ...(repo.repo ? [{ tool: "bash" as const, args: { command: "git status -sb && git log -n 5 --oneline" } }] : []),
+    ...diffCalls,
     ...cp.files.map((path): Call => ({ tool: "read", args: { path } })),
   ];
   if (orientCalls.length) {

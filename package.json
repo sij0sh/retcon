@@ -1,6 +1,6 @@
 {
   "name": "retcon",
-  "version": "0.1.14",
+  "version": "0.1.15",
   "private": true,
   "type": "module",
   "description": "Deterministic synthetic memory compiler for coding agent sessions.",
@@ -23,14 +23,6 @@
       "types": "./dist/manifest.d.ts",
       "import": "./dist/manifest.js"
     },
-    "./plugins/pi-splice": {
-      "types": "./dist/plugins/pi-splice/index.d.ts",
-      "import": "./dist/plugins/pi-splice/index.js"
-    },
-    "./plugins/pi-splice/extension": {
-      "types": "./dist/plugins/pi-splice/extension.d.ts",
-      "import": "./dist/plugins/pi-splice/extension.js"
-    },
     "./schema": "./schemas/curated-checkpoint.v2.json",
     "./package.json": "./package.json"
   },
@@ -52,10 +44,5 @@
   "devDependencies": {
     "@types/node": "^22.19.0",
     "typescript": "^5.8.0"
-  },
-  "pi": {
-    "extensions": [
-      "./dist/plugins/pi-splice/extension.js"
-    ]
   }
 }

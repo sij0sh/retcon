@@ -2,7 +2,8 @@
 // Generic (harness-agnostic, extension-agnostic): pair integrity, safe pruning, per-dialect thinking
 // routing, and re-timing so the spliced tail follows the prefix on one monotonic clock.
 import type { DialectKind } from "./dialects/types.ts";
-import { dropPairs, errorRetryIds, pairs, supersededIds, type Msg } from "./prune.ts";
+import { piRunner, type WorkspaceRunner } from "./executor.ts";
+import { approxTokens, dropPairs, errorRetryIds, pairs, supersededIds, type Msg } from "./prune.ts";
 
 export interface PairIntegrity {
   /** toolResult ids with no matching toolCall earlier in the list. */
@@ -77,12 +78,15 @@ export interface PrepareTailOptions {
   dialect: DialectKind;
   /** Drop superseded reads + errored retries inside the tail (never edit/write pairs). Default true. */
   prune?: boolean;
+  /** Upper bound on tail tokens; drops oldest complete rounds from the front while keeping at least the final round. */
+  maxTailTokens?: number;
 }
 
 /**
  * Make a raw tail safe to splice: whole pairs only, optional pair-level pruning, thinking routed by
  * dialect, starts on a user turn, ends on a completed assistant `stop`. Returns [] if nothing survives.
- *  - plaintext_inject: real thinking blocks kept verbatim.
+ *  - plaintext_inject: real thinking blocks kept with normalized `thinkingSignature: "reasoning_content"`;
+ *    foreign `redacted_thinking` blocks stripped.
  *  - signed_boundary / none: thinking + every *signature field stripped (signatures do not survive a
  *    rewritten prefix); assistant turns left empty are dropped.
  */
@@ -105,7 +109,26 @@ export function prepareTail(raw: Msg[], o: PrepareTailOptions): { messages: Msg[
     if (drop.size) msgs = dropPairs(msgs, drop);
   }
 
-  if (o.dialect !== "plaintext_inject") {
+  if (o.dialect === "plaintext_inject") {
+    msgs = msgs.flatMap((m) => {
+      if (m.role !== "assistant") return [m];
+      const content = (m.content ?? [])
+        .filter((c: Msg) => {
+          if (c.type === "redacted_thinking") {
+            report.strippedThinking++;
+            return false;
+          }
+          return true;
+        })
+        .map((c: Msg) =>
+          c.type === "thinking" ? { ...c, thinkingSignature: "reasoning_content" } : c,
+        );
+      const live = content.some(
+        (c: Msg) => c.type === "toolCall" || (c.type === "text" && c.text) || (c.type === "thinking" && c.thinking),
+      );
+      return live ? [{ ...m, content }] : [];
+    });
+  } else {
     msgs = msgs.flatMap((m) => {
       if (m.role !== "assistant") return [m];
       const content = (m.content ?? []).filter((c: Msg) => {
@@ -123,7 +146,59 @@ export function prepareTail(raw: Msg[], o: PrepareTailOptions): { messages: Msg[
   report.trimmed = msgs.length - end;
   msgs = msgs.slice(0, end);
   if (!msgs.length || msgs[0].role !== "user") return { messages: [], report };
+
+  if (o.maxTailTokens !== undefined) {
+    if (o.maxTailTokens <= 0) return { messages: [], report };
+    const r = rounds(msgs);
+    while (r.length > 1 && approxTokens(r.flat()) > o.maxTailTokens) r.shift();
+    msgs = r.flat();
+  }
   return { messages: msgs, report };
+}
+
+const normTailPath = (p: unknown) => String(p ?? "").trim().replace(/^\.\//, "");
+
+/**
+ * Re-execute kept `read` pairs in a tail against live disk, skipping any read that precedes a
+ * later `edit`/`write` to the same path inside the tail (preventing time-travel leaks).
+ */
+export async function refreshTailReads(
+  msgs: Msg[],
+  opts: { cwd: string; runner?: WorkspaceRunner },
+): Promise<{ messages: Msg[]; changed: string[] }> {
+  const ps = pairs(msgs);
+  const refreshable = new Map<string, (typeof ps)[number]>();
+  for (let i = 0; i < ps.length; i++) {
+    const p = ps[i];
+    if (p.name !== "read" || p.isError || !p.args?.path) continue;
+    const target = normTailPath(p.args.path);
+    const editedLater = ps
+      .slice(i + 1)
+      .some((q) => (q.name === "edit" || q.name === "write") && normTailPath(q.args?.path) === target);
+    if (!editedLater) refreshable.set(p.id, p);
+  }
+  if (!refreshable.size) return { messages: msgs, changed: [] };
+
+  const runner = opts.runner ?? piRunner(opts.cwd);
+  const changed: string[] = [];
+  const out: Msg[] = [];
+  for (const m of msgs) {
+    const p = m.role === "toolResult" ? refreshable.get(m.toolCallId) : undefined;
+    if (!p) {
+      out.push(m);
+      continue;
+    }
+    const r = await runner.execute({ tool: "read", args: p.args }, p.id);
+    if (r.isError) {
+      out.push(m);
+      continue;
+    }
+    if (JSON.stringify(r.content) !== JSON.stringify(m.content)) {
+      changed.push(normTailPath(p.args.path));
+    }
+    out.push({ ...m, content: r.content, details: r.details });
+  }
+  return { messages: out, changed };
 }
 
 /**

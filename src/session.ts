@@ -13,7 +13,7 @@ import { compileSteps, gitState, renderTurn1 } from "./ir.ts";
 import { selectFiles, validateCheckpoint, type CuratedCheckpoint, type PromptStyle, type ThinkingLevel } from "./manifest.ts";
 import { runHook, type PluginContext, type RetconPlugin } from "./plugins.ts";
 import { approxTokens, type Msg } from "./prune.ts";
-import { editedPaths, pairIntegrity, prepareTail, rebaseMessages, type TailReport } from "./splice.ts";
+import { editedPaths, pairIntegrity, prepareTail, rebaseMessages, refreshTailReads, type TailReport } from "./splice.ts";
 
 export interface CompileTarget {
   harness?: Harness;
@@ -38,6 +38,12 @@ export interface CompileRequest {
   tail?: Msg[];
   /** Pair-level pruning inside the tail (superseded reads, errored retries). Default true. */
   tailPrune?: boolean;
+  /** Upper bound on spliced tail tokens (drops oldest complete rounds first). */
+  maxTailTokens?: number;
+  /** Re-execute kept tail reads against disk when no later tail edit touches that path. */
+  refreshTailReads?: boolean;
+  /** Include a bounded `git diff` in Turn 2 when the repo is dirty (automatically excluding tail-edited paths). */
+  includeGitDiff?: boolean | { maxBytes?: number };
   /** Pi: written as the fork header's `parentSession` (real parent instead of the synthetic source). */
   parentSession?: string;
   plugins?: RetconPlugin[];
@@ -83,7 +89,9 @@ export async function compileSession(req: CompileRequest): Promise<CompileResult
   if (req.plugins?.length) cp = validateCheckpoint(await runHook(req.plugins, "checkpoint", cp, ctx));
 
   // 0. Tail: prepared first so the prefix can skip files the tail itself changes.
-  const tail = req.tail?.length ? prepareTail(req.tail, { dialect: dialect.kind, prune: req.tailPrune }) : undefined;
+  const tail = req.tail?.length
+    ? prepareTail(req.tail, { dialect: dialect.kind, prune: req.tailPrune, maxTailTokens: req.maxTailTokens })
+    : undefined;
   const tailEdited = tail ? editedPaths(tail.messages) : [];
   const planned = cp.files.filter((f) => !tailEdited.includes(f.replace(/^\.\//, "")));
 
@@ -93,14 +101,24 @@ export async function compileSession(req: CompileRequest): Promise<CompileResult
   const turn1 = renderTurn1(effective);
   const repo = gitState(req.cwd);
   const startMs = Date.now() - 3600e3;
-  const steps = await runHook(req.plugins, "steps", compileSteps(effective, repo, thinking), ctx);
+  const steps = await runHook(
+    req.plugins,
+    "steps",
+    compileSteps(effective, repo, thinking, { includeGitDiff: req.includeGitDiff, excludeDiffPaths: tailEdited }),
+    ctx,
+  );
 
   // 2. Execute
-  const turns = await executeSteps(steps, req.runner ?? piRunner(req.cwd));
+  const runner = req.runner ?? piRunner(req.cwd);
+  const turns = await executeSteps(steps, runner);
+  const tailMessages =
+    tail && req.refreshTailReads && tail.messages.length
+      ? (await refreshTailReads(tail.messages, { cwd: req.cwd, runner })).messages
+      : (tail?.messages ?? []);
 
   // 3. Dialect (+ splice)
   const prefix = dialect.shape(turns, { provider, model, thinking, api: apiFor(provider, model), startMs });
-  const spliced = tail ? rebaseMessages(tail.messages, prefix.at(-1)?.timestamp ?? startMs) : [];
+  const spliced = tailMessages.length ? rebaseMessages(tailMessages, prefix.at(-1)?.timestamp ?? startMs) : [];
   const messages = await runHook(req.plugins, "messages", [...prefix, ...spliced], ctx);
   const integ = pairIntegrity(messages);
   if (integ.orphanedResults.length || integ.danglingCalls.length) {
