@@ -3,8 +3,10 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { compileCheckpoint, writeForkedSession } from "./compile.ts";
+import { writeForkedSession } from "./emitters/pi.ts";
 import { validateCheckpoint, type CuratedCheckpoint, type PromptStyle, type ThinkingLevel } from "./manifest.ts";
+import { createRetconServer } from "./serve.ts";
+import { compileSession } from "./session.ts";
 import {
   approxTokens,
   dropPairs,
@@ -16,9 +18,11 @@ import {
 } from "./prune.ts";
 
 const USAGE = `Usage:
-  retcon compile --cwd <dir> [--checkpoint <file> | --goal <text> --files a,b] [--baseline <cmd>] [--thinking off|low|high|max] [--prompt-style plain|contract|prose] [--out-dir <dir>] [--json]
+  retcon compile --cwd <dir> [--checkpoint <file> | --goal <text> --files a,b] [--baseline <cmd>] [--thinking off|low|high|max] [--prompt-style plain|contract|prose]
+                 [--harness pi|messages] [--dialect deepseek|signed|instruct] [--provider <p>] [--model <m>] [--out-dir <dir>] [--stdout | --json]
   retcon prune <session.jsonl> --cwd <dir> [--out-dir <dir>] [--refresh] [--keep-paths a,b] [--json]
-  retcon start --cwd <dir> [same options as compile]`;
+  retcon start --cwd <dir> [same options as compile]
+  retcon serve [--port 7433] [--host 127.0.0.1]`;
 
 const PROMPT_STYLES: PromptStyle[] = ["plain", "contract", "prose"];
 
@@ -74,24 +78,39 @@ async function main() {
     console.log(USAGE);
     return;
   }
+  if (cmd === "serve") {
+    const port = Number(opt("port") ?? 7433);
+    const host = opt("host") ?? "127.0.0.1";
+    const server = createRetconServer();
+    server.listen(port, host, () => console.error(`retcon serve: http://${host}:${port}/v1/compile`));
+    return;
+  }
+
   const cwd = resolve(opt("cwd") ?? process.cwd());
-  const outDir = resolve(opt("out-dir") ?? mkdtempSync(join(tmpdir(), "retcon-")));
+  const stdout = flag("stdout");
+  const outDir = opt("out-dir") ? resolve(opt("out-dir")!) : stdout ? undefined : mkdtempSync(join(tmpdir(), "retcon-"));
 
   if (cmd === "compile" || cmd === "start") {
     const checkpoint = withPromptStyle(readCheckpoint());
-    const result = await compileCheckpoint({
+    const result = await compileSession({
       cwd,
       checkpoint,
       outDir,
-      provider: opt("provider"),
-      model: opt("model"),
-      thinking: opt("thinking") as ThinkingLevel | undefined,
+      format: stdout ? "jsonl" : "file",
+      target: {
+        harness: cmd === "start" ? "pi" : (opt("harness") as any),
+        provider: opt("provider"),
+        model: opt("model"),
+        thinking: opt("thinking") as ThinkingLevel | undefined,
+        dialect: opt("dialect"),
+      },
     });
     if (cmd === "start") {
-      const child = spawnSync("pi", ["--session", result.fork], { cwd, stdio: "inherit" });
+      const child = spawnSync("pi", ["--session", result.fork!], { cwd, stdio: "inherit" });
       process.exit(child.status ?? 0);
     }
-    console.log(flag("json") ? JSON.stringify(result, null, 2) : result.fork);
+    if (stdout) process.stdout.write(result.jsonl ?? "");
+    else console.log(flag("json") ? JSON.stringify(result, null, 2) : result.path);
     return;
   }
 
@@ -113,7 +132,7 @@ async function main() {
       messages = r.messages;
       refreshed = r.changed;
     }
-    const { fork } = writeForkedSession(cwd, join(outDir, "sessions"), messages, Date.now() - 3600e3);
+    const { fork } = writeForkedSession(cwd, join(outDir ?? mkdtempSync(join(tmpdir(), "retcon-")), "sessions"), messages, Date.now() - 3600e3);
     const summary = {
       fork,
       droppedPairs: drop.size,
