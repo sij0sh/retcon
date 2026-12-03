@@ -140,6 +140,27 @@ export function prepareTail(raw: Msg[], o: PrepareTailOptions): { messages: Msg[
     });
   }
 
+  // Mid-session toolResult endings: if the tail ends on a toolResult whose pair is
+  // complete (no dangling calls, no orphaned results), the run was interrupted mid-turn
+  // rather than finished. Append a minimal synthetic closing assistant turn so the
+  // end-on-assistant-stop trim below keeps the whole tail instead of dropping it.
+  // Dialect-independent: plain text, no thinking block, no signatures.
+  if (msgs.length > 0 && msgs[msgs.length - 1].role === "toolResult") {
+    const tailInteg = pairIntegrity(msgs);
+    if (tailInteg.orphanedResults.length === 0 && tailInteg.danglingCalls.length === 0) {
+      const last = msgs[msgs.length - 1];
+      msgs = [
+        ...msgs,
+        {
+          role: "assistant",
+          content: [{ type: "text", text: "Continuing." }],
+          stopReason: "stop",
+          timestamp: typeof last.timestamp === "number" ? last.timestamp + 1 : Date.now(),
+        },
+      ];
+    }
+  }
+
   // End on a completed assistant turn: a live run must resume with a fresh user turn.
   let end = msgs.length;
   while (end > 0 && !(msgs[end - 1].role === "assistant" && msgs[end - 1].stopReason === "stop")) end--;
@@ -149,9 +170,38 @@ export function prepareTail(raw: Msg[], o: PrepareTailOptions): { messages: Msg[
 
   if (o.maxTailTokens !== undefined) {
     if (o.maxTailTokens <= 0) return { messages: [], report };
+    const before = msgs.length;
     const r = rounds(msgs);
     while (r.length > 1 && approxTokens(r.flat()) > o.maxTailTokens) r.shift();
     msgs = r.flat();
+    if (r.length === 1 && approxTokens(r[0]) > o.maxTailTokens) {
+      // Single-round overflow: slice the round (past its opening user turn) into
+      // assistant-step groups (each assistant plus its following toolResults) and
+      // drop oldest steps until the tail fits, bridging with a fresh user turn.
+      const rest = r[0].slice(1);
+      const steps: Msg[][] = [];
+      for (const m of rest) {
+        if (m.role === "assistant") steps.push([m]);
+        else if (steps.length) steps.at(-1)!.push(m);
+        else steps.push([m]);
+      }
+      while (steps.length > 0 && approxTokens(steps.flat()) > o.maxTailTokens) steps.shift();
+      const kept = steps.flat();
+      if (!kept.length || approxTokens(kept) > o.maxTailTokens) {
+        report.trimmed += before;
+        return { messages: [], report };
+      }
+      const firstTs = kept[0].timestamp;
+      msgs = [
+        {
+          role: "user",
+          content: [{ type: "text", text: "Continue." }],
+          timestamp: typeof firstTs === "number" ? firstTs - 1 : 0,
+        },
+        ...kept,
+      ];
+    }
+    report.trimmed += Math.max(0, before - msgs.length);
   }
   return { messages: msgs, report };
 }

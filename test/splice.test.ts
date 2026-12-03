@@ -159,9 +159,17 @@ test("splice: plaintext normalizes thinkingSignature and strips foreign redacted
 });
 
 test("splice: maxTailTokens drops oldest complete rounds while keeping final round", () => {
-  const r = prepareTail(TAIL, { dialect: "plaintext_inject", maxTailTokens: 20 });
+  const r = prepareTail(TAIL, { dialect: "plaintext_inject", maxTailTokens: 190 });
   assert.equal(r.messages[0].content[0].text, "make tax round half-even");
   assert.equal(r.messages.at(-1)!.content.at(-1).text, "Done: tax rounds half-even.");
+});
+
+test("splice: single-round overflow bridges to the fitting tail steps or drops to empty", () => {
+  const bridged = prepareTail(TAIL, { dialect: "plaintext_inject", maxTailTokens: 45 });
+  assert.equal(bridged.messages[0].content[0].text, "Continue.");
+  assert.equal(bridged.messages.at(-1)!.content.at(-1).text, "Done: tax rounds half-even.");
+  const empty = prepareTail(TAIL, { dialect: "plaintext_inject", maxTailTokens: 20 });
+  assert.deepEqual(empty.messages, []);
 });
 
 test("splice: refreshTailReads refreshes unedited reads and skips reads before a tail edit", async () => {
