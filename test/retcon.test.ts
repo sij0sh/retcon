@@ -109,7 +109,7 @@ test("prune: refreshReads updates stale toolResult content from live disk", asyn
     assert.deepEqual(changed, ["src/cache.js"]);
     const resultMsg = messages.find((m) => m.role === "toolResult");
     const realContent = readFileSync(join(tmp, "src/cache.js"), "utf8");
-    assert.ok(resultMsg.content[0].text.includes(realContent.trim().split("\n")[0]));
+    assert.ok(resultMsg!.content[0].text.includes(realContent.trim().split("\n")[0]));
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
