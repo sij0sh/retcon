@@ -1,7 +1,7 @@
 // Pi session JSONL: write a source session via SessionManager, backdate timestamps, fork it.
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { DEFAULT_MODEL, DEFAULT_PROVIDER, DEFAULT_THINKING } from "../defaults.ts";
 import type { ThinkingLevel } from "../manifest.ts";
 import type { Msg } from "../prune.ts";
@@ -12,7 +12,7 @@ export function writeForkedSession(
   sessionDir: string,
   messages: Msg[],
   startMs: number,
-  opts: { provider?: string; model?: string; thinking?: ThinkingLevel } = {},
+  opts: { provider?: string; model?: string; thinking?: ThinkingLevel; parentSession?: string } = {},
 ) {
   mkdirSync(sessionDir, { recursive: true });
   const src = SessionManager.create(cwd, join(sessionDir, "source"));
@@ -32,7 +32,13 @@ export function writeForkedSession(
   writeFileSync(source, lines.map((l) => JSON.stringify(l)).join("\n") + "\n");
 
   const manager = SessionManager.forkFrom(source, cwd, join(sessionDir, "fork"));
-  return { source, fork: manager.getSessionFile()! };
+  const fork = manager.getSessionFile()!;
+  if (opts.parentSession) {
+    // forkFrom always points at the synthetic source; relink to the real parent for lineage walks.
+    const [head, ...rest] = readFileSync(fork, "utf8").split("\n");
+    writeFileSync(fork, [JSON.stringify({ ...JSON.parse(head), parentSession: resolve(opts.parentSession) }), ...rest].join("\n"));
+  }
+  return { source, fork };
 }
 
 export const piEmitter: SessionEmitter = {

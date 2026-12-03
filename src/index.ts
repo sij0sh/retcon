@@ -64,3 +64,17 @@ export {
   type Pair,
 } from "./prune.ts";
 export { createRetconServer } from "./serve.ts";
+export { runHook, type PluginContext, type RetconPlugin } from "./plugins.ts";
+export {
+  editedPaths,
+  hasOrphanedToolResult,
+  lastThought,
+  pairIntegrity,
+  prepareTail,
+  rebaseMessages,
+  rounds,
+  tailRounds,
+  type PairIntegrity,
+  type PrepareTailOptions,
+  type TailReport,
+} from "./splice.ts";

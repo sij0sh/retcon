@@ -12,6 +12,8 @@ export interface EmitContext {
   model: string;
   thinking: ThinkingLevel;
   startMs: number;
+  /** Pi: fork header `parentSession` override (defaults to the synthetic source session). */
+  parentSession?: string;
 }
 
 export interface EmitResult {

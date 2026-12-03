@@ -1,0 +1,148 @@
+// SpliceTail: carry the last N real rounds of a parent session verbatim after the synthetic prefix.
+// Generic (harness-agnostic, extension-agnostic): pair integrity, safe pruning, per-dialect thinking
+// routing, and re-timing so the spliced tail follows the prefix on one monotonic clock.
+import type { DialectKind } from "./dialects/types.ts";
+import { dropPairs, errorRetryIds, pairs, supersededIds, type Msg } from "./prune.ts";
+
+export interface PairIntegrity {
+  /** toolResult ids with no matching toolCall earlier in the list. */
+  orphanedResults: string[];
+  /** toolCall ids with no toolResult. */
+  danglingCalls: string[];
+}
+
+export function pairIntegrity(msgs: Msg[]): PairIntegrity {
+  const called = new Set<string>();
+  const orphanedResults: string[] = [];
+  const answered = new Set<string>();
+  for (const m of msgs) {
+    if (m.role === "assistant") {
+      for (const c of m.content ?? []) if (c.type === "toolCall") called.add(c.id);
+    } else if (m.role === "toolResult") {
+      if (!called.has(m.toolCallId)) orphanedResults.push(m.toolCallId);
+      answered.add(m.toolCallId);
+    }
+  }
+  return { orphanedResults, danglingCalls: [...called].filter((id) => !answered.has(id)) };
+}
+
+export const hasOrphanedToolResult = (msgs: Msg[]) => pairIntegrity(msgs).orphanedResults.length > 0;
+
+/** Split into rounds; a round starts at each user message. Messages before the first user message are dropped. */
+export function rounds(msgs: Msg[]): Msg[][] {
+  const out: Msg[][] = [];
+  for (const m of msgs) {
+    if (m.role === "user") out.push([m]);
+    else if (out.length) out.at(-1)!.push(m);
+  }
+  return out;
+}
+
+/** Last `n` rounds, flattened (starts on a user message). */
+export const tailRounds = (msgs: Msg[], n: number): Msg[] => (n > 0 ? rounds(msgs).slice(-n).flat() : []);
+
+/** Most recent real thinking text (e.g. to seed `closing_anchor.think` on plaintext dialects). */
+export function lastThought(msgs: Msg[]): string | undefined {
+  for (let i = msgs.length - 1; i >= 0; i--) {
+    const m = msgs[i];
+    if (m.role !== "assistant") continue;
+    const t = (m.content ?? []).filter((c: Msg) => c.type === "thinking" && c.thinking).at(-1);
+    if (t) return t.thinking;
+  }
+  return undefined;
+}
+
+/** Paths a message list changes (edit/write pairs). The prefix must not pre-read these: the tail replays the change. */
+export function editedPaths(msgs: Msg[]): string[] {
+  const out = new Set<string>();
+  for (const p of pairs(msgs)) {
+    if ((p.name === "edit" || p.name === "write") && p.args?.path) out.add(String(p.args.path).replace(/^\.\//, ""));
+  }
+  return [...out];
+}
+
+const isThinking = (c: Msg) => c.type === "thinking" || c.type === "redacted_thinking";
+const unsign = (c: Msg) =>
+  Object.fromEntries(Object.entries(c).filter(([k]) => !/signature/i.test(k))) as Msg;
+
+export interface TailReport {
+  orphanedResults: number;
+  danglingCalls: number;
+  pruned: number;
+  strippedThinking: number;
+  trimmed: number;
+}
+
+export interface PrepareTailOptions {
+  dialect: DialectKind;
+  /** Drop superseded reads + errored retries inside the tail (never edit/write pairs). Default true. */
+  prune?: boolean;
+}
+
+/**
+ * Make a raw tail safe to splice: whole pairs only, optional pair-level pruning, thinking routed by
+ * dialect, starts on a user turn, ends on a completed assistant `stop`. Returns [] if nothing survives.
+ *  - plaintext_inject: real thinking blocks kept verbatim.
+ *  - signed_boundary / none: thinking + every *signature field stripped (signatures do not survive a
+ *    rewritten prefix); assistant turns left empty are dropped.
+ */
+export function prepareTail(raw: Msg[], o: PrepareTailOptions): { messages: Msg[]; report: TailReport } {
+  const report: TailReport = { orphanedResults: 0, danglingCalls: 0, pruned: 0, strippedThinking: 0, trimmed: 0 };
+  let msgs = raw.filter((m) => m.role === "user" || m.role === "assistant" || m.role === "toolResult");
+  msgs = msgs.slice(Math.max(0, msgs.findIndex((m) => m.role === "user")));
+  if (!msgs.length || msgs[0].role !== "user") return { messages: [], report };
+
+  const integ = pairIntegrity(msgs);
+  report.orphanedResults = integ.orphanedResults.length;
+  report.danglingCalls = integ.danglingCalls.length;
+  const orphans = new Set(integ.orphanedResults);
+  msgs = msgs.filter((m) => !(m.role === "toolResult" && orphans.has(m.toolCallId)));
+  if (integ.danglingCalls.length) msgs = dropPairs(msgs, new Set(integ.danglingCalls));
+
+  if (o.prune ?? true) {
+    const drop = new Set([...supersededIds(msgs), ...errorRetryIds(msgs)]);
+    report.pruned = drop.size;
+    if (drop.size) msgs = dropPairs(msgs, drop);
+  }
+
+  if (o.dialect !== "plaintext_inject") {
+    msgs = msgs.flatMap((m) => {
+      if (m.role !== "assistant") return [m];
+      const content = (m.content ?? []).filter((c: Msg) => {
+        if (isThinking(c)) report.strippedThinking++;
+        return !isThinking(c);
+      }).map(unsign);
+      const live = content.some((c: Msg) => c.type === "toolCall" || (c.type === "text" && c.text));
+      return live ? [{ ...m, content }] : [];
+    });
+  }
+
+  // End on a completed assistant turn: a live run must resume with a fresh user turn.
+  let end = msgs.length;
+  while (end > 0 && !(msgs[end - 1].role === "assistant" && msgs[end - 1].stopReason === "stop")) end--;
+  report.trimmed = msgs.length - end;
+  msgs = msgs.slice(0, end);
+  if (!msgs.length || msgs[0].role !== "user") return { messages: [], report };
+  return { messages: msgs, report };
+}
+
+/**
+ * Re-time `tail` to follow `afterMs`, preserving real gaps; compressed if it would run past `nowMs`.
+ * Content is never touched.
+ */
+export function rebaseMessages(tail: Msg[], afterMs: number, nowMs = Date.now()): Msg[] {
+  if (!tail.length) return [];
+  // Cumulative max: out-of-order source stamps become zero gaps, later forced to +1ms.
+  let hi = -Infinity;
+  const ts = tail.map((m, i) => (hi = Math.max(hi, typeof m.timestamp === "number" ? m.timestamp : i * 1000)));
+  const span = ts.at(-1)! - ts[0];
+  const budget = Math.max(0, nowMs - afterMs - tail.length); // reserve 1ms per message for strict ordering
+  const lead = Math.min(1000, Math.floor(budget / 2));
+  const scale = span > budget - lead ? Math.max(0, budget - lead) / span : 1;
+  let prev = afterMs;
+  return tail.map((m, i) => {
+    const t = Math.max(prev + 1, Math.round(afterMs + lead + (ts[i] - ts[0]) * scale));
+    prev = t;
+    return { ...m, timestamp: t };
+  });
+}

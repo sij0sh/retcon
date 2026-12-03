@@ -11,7 +11,9 @@ import { resolveEmitter, type Harness } from "./emitters/index.ts";
 import { executeSteps, piRunner, type WorkspaceRunner } from "./executor.ts";
 import { compileSteps, gitState, renderTurn1 } from "./ir.ts";
 import { selectFiles, validateCheckpoint, type CuratedCheckpoint, type PromptStyle, type ThinkingLevel } from "./manifest.ts";
-import { approxTokens } from "./prune.ts";
+import { runHook, type PluginContext, type RetconPlugin } from "./plugins.ts";
+import { approxTokens, type Msg } from "./prune.ts";
+import { editedPaths, pairIntegrity, prepareTail, rebaseMessages, type TailReport } from "./splice.ts";
 
 export interface CompileTarget {
   harness?: Harness;
@@ -32,6 +34,13 @@ export interface CompileRequest {
   format?: "file" | "jsonl";
   /** Override tool execution (defaults to Pi coding tools in `cwd`). */
   runner?: WorkspaceRunner;
+  /** SpliceTail: real parent-session messages appended verbatim after the synthetic prefix (see splice.ts). */
+  tail?: Msg[];
+  /** Pair-level pruning inside the tail (superseded reads, errored retries). Default true. */
+  tailPrune?: boolean;
+  /** Pi: written as the fork header's `parentSession` (real parent instead of the synthetic source). */
+  parentSession?: string;
+  plugins?: RetconPlugin[];
 }
 
 export interface CompileResult {
@@ -53,38 +62,60 @@ export interface CompileResult {
   turn1Chars: number;
   turn1Sha256: string;
   payloadSha256: string;
+  /** Spliced tail messages that survived preparation (0 without a tail). */
+  tailMessages: number;
+  tailReport?: TailReport;
+  /** Planned files skipped because the tail edits them. */
+  tailEdited: string[];
 }
 
 const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
 
 export async function compileSession(req: CompileRequest): Promise<CompileResult> {
-  const cp = validateCheckpoint(req.checkpoint);
   const t = req.target ?? {};
   const provider = t.provider ?? DEFAULT_PROVIDER;
   const model = t.model ?? DEFAULT_MODEL;
-  const thinking = t.thinking ?? cp.recommended_thinking ?? DEFAULT_THINKING;
   const format = req.format ?? "file";
+  let cp = validateCheckpoint(req.checkpoint);
+  const thinking = t.thinking ?? cp.recommended_thinking ?? DEFAULT_THINKING;
+  const dialect = resolveDialect({ dialect: t.dialect, provider, model, thinking });
+  const ctx: PluginContext = { cwd: req.cwd, provider, model, thinking, dialect: dialect.kind };
+  if (req.plugins?.length) cp = validateCheckpoint(await runHook(req.plugins, "checkpoint", cp, ctx));
+
+  // 0. Tail: prepared first so the prefix can skip files the tail itself changes.
+  const tail = req.tail?.length ? prepareTail(req.tail, { dialect: dialect.kind, prune: req.tailPrune }) : undefined;
+  const tailEdited = tail ? editedPaths(tail.messages) : [];
+  const planned = cp.files.filter((f) => !tailEdited.includes(f.replace(/^\.\//, "")));
 
   // 1. Plan
-  const { selected, omitted, bytes } = selectFiles(req.cwd, cp.files, cp.options?.maxReadBytes ?? 48_000);
+  const { selected, omitted, bytes } = selectFiles(req.cwd, planned, cp.options?.maxReadBytes ?? 48_000);
   const effective: CuratedCheckpoint = { ...cp, files: selected };
   const turn1 = renderTurn1(effective);
   const repo = gitState(req.cwd);
   const startMs = Date.now() - 3600e3;
-  const steps = compileSteps(effective, repo, thinking);
+  const steps = await runHook(req.plugins, "steps", compileSteps(effective, repo, thinking), ctx);
 
   // 2. Execute
   const turns = await executeSteps(steps, req.runner ?? piRunner(req.cwd));
 
-  // 3. Dialect
-  const dialect = resolveDialect({ dialect: t.dialect, provider, model, thinking });
-  const messages = dialect.shape(turns, { provider, model, thinking, api: apiFor(provider, model), startMs });
+  // 3. Dialect (+ splice)
+  const prefix = dialect.shape(turns, { provider, model, thinking, api: apiFor(provider, model), startMs });
+  const spliced = tail ? rebaseMessages(tail.messages, prefix.at(-1)?.timestamp ?? startMs) : [];
+  const messages = await runHook(req.plugins, "messages", [...prefix, ...spliced], ctx);
+  const integ = pairIntegrity(messages);
+  if (integ.orphanedResults.length || integ.danglingCalls.length) {
+    throw new Error(
+      `pair integrity: orphaned results [${integ.orphanedResults.join(",")}], dangling calls [${integ.danglingCalls.join(",")}]`,
+    );
+  }
 
   // 4. Emit
   const emitter = resolveEmitter(t.harness);
   const temp = !req.outDir;
   const outDir = req.outDir ?? mkdtempSync(join(tmpdir(), "retcon-"));
-  const emitted = emitter.emit(messages, { cwd: req.cwd, outDir, provider, model, thinking, startMs });
+  const emitted = emitter.emit(messages, {
+    cwd: req.cwd, outDir, provider, model, thinking, startMs, parentSession: req.parentSession,
+  });
   const dropFiles = temp && format === "jsonl";
   if (dropFiles) rmSync(outDir, { recursive: true, force: true });
 
@@ -112,5 +143,8 @@ export async function compileSession(req: CompileRequest): Promise<CompileResult
     turn1Chars: turn1.length,
     turn1Sha256: sha256(turn1),
     payloadSha256,
+    tailMessages: spliced.length,
+    ...(tail ? { tailReport: tail.report } : {}),
+    tailEdited,
   };
 }
