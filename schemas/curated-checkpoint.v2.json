@@ -61,7 +61,8 @@
       "additionalProperties": false,
       "required": ["diagnosis", "edit_plan"],
       "properties": {
-        "diagnosis": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/nonEmpty" } },
+        "diagnosis": { "type": "array", "items": { "$ref": "#/$defs/nonEmpty" } },
+        "hypotheses": { "$ref": "#/$defs/stringList" },
         "decisions": { "$ref": "#/$defs/stringList" },
         "edit_plan": {
           "type": "array",

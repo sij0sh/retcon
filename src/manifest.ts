@@ -49,8 +49,10 @@ export interface RepoMap {
 
 /** Settled own-voice primer rendered into the closing assistant turn. */
 export interface CheckpointPrimer {
-  /** Code-grounded root causes / current-state facts. */
+  /** Root causes / current-state facts backed by a check that was run (failing test, repro). */
   diagnosis: string[];
+  /** Suspected causes not backed by a run check; rendered as hypotheses to confirm, never as fact. */
+  hypotheses?: string[];
   /** Settled design choices closing open ambiguities. */
   decisions?: string[];
   /** Ordered edit sequence. */
@@ -191,10 +193,12 @@ export function validateCheckpoint(raw: unknown): CuratedCheckpoint {
     }
   }
   if (cp.primer !== undefined) {
-    const p = obj(cp.primer, "primer", ["diagnosis", "decisions", "edit_plan", "dead_ends"], ["diagnosis", "edit_plan"]);
+    const p = obj(cp.primer, "primer", ["diagnosis", "hypotheses", "decisions", "edit_plan", "dead_ends"], ["diagnosis", "edit_plan"]);
     if (p) {
       list(p.diagnosis, "primer.diagnosis");
-      if (Array.isArray(p.diagnosis) && !p.diagnosis.length) errs.push("primer.diagnosis: expected non-empty array");
+      list(p.hypotheses, "primer.hypotheses");
+      const n = (x: unknown) => (Array.isArray(x) ? x.length : 0);
+      if (Array.isArray(p.diagnosis) && !n(p.diagnosis) && !n(p.hypotheses)) errs.push("primer.diagnosis: expected non-empty array (or primer.hypotheses)");
       list(p.decisions, "primer.decisions");
       list(p.dead_ends, "primer.dead_ends");
       if (p.edit_plan !== undefined) {

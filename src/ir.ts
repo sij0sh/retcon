@@ -214,7 +214,8 @@ export function renderClosingAnchor(
   }
   if (symbols.length) sections.push(`Symbol map (line ranges):\n${bullets(symbols)}`);
   if (p) {
-    sections.push(`Diagnosis:\n${bullets(p.diagnosis)}`);
+    if (p.diagnosis.length) sections.push(`Diagnosis:\n${bullets(p.diagnosis)}`);
+    if (p.hypotheses?.length) sections.push(`Hypotheses (not yet confirmed by a run check; confirm before building on them):\n${bullets(p.hypotheses)}`);
     if (p.decisions?.length) sections.push(`Settled choices:\n${bullets(p.decisions)}`);
     if (p.dead_ends?.length) sections.push(`Ruled out:\n${bullets(p.dead_ends)}`);
     if (p.edit_plan.length) {
@@ -224,7 +225,7 @@ export function renderClosingAnchor(
   const think =
     cp.closing_anchor.think ??
     (p
-      ? `Causes and locations are confirmed on disk. Starting edits: ${[...new Set(p.edit_plan.map((e) => e.path))].slice(0, 3).join(", ") || "per plan"}.`
+      ? `${p.hypotheses?.length ? "Some causes are still hypotheses; confirming those first." : "Causes and locations are confirmed on disk."} Starting edits: ${[...new Set(p.edit_plan.map((e) => e.path))].slice(0, 3).join(", ") || "per plan"}.`
       : undefined);
   return { ...(think !== undefined ? { think } : {}), say: sections.join("\n\n") };
 }

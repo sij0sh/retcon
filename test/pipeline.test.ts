@@ -5,7 +5,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
-import { compileSession, createRetconServer, resolveDialect, type CuratedCheckpoint } from "../src/index.ts";
+import { compileSession, createRetconServer, resolveDialect, validateCheckpoint, type CuratedCheckpoint } from "../src/index.ts";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const FIXTURE = join(ROOT, "test", "fixtures", "repo");
@@ -346,6 +346,26 @@ test("primer: rendered own-voice in the closing turn; concise thinking on deepse
   assert.equal(s.last.stopReason, "stop");
   assert.equal(s.last.content.filter((c: any) => c.type === "thinking").length, 0);
   assert.match(s.text, /Edit sequence:/);
+});
+
+test("primer: unverified causes render as hypotheses, never as diagnosis", async () => {
+  const cp: CuratedCheckpoint = {
+    ...CP,
+    closing_anchor: { say: "Context loaded." },
+    primer: {
+      diagnosis: [],
+      hypotheses: ["roundCents may use toFixed on floats."],
+      edit_plan: [{ path: "src/money.js", change: "round via Math.round" }],
+    },
+  };
+  assert.doesNotThrow(() => validateCheckpoint(cp));
+  const ds = await compileSession({ cwd: FIXTURE, checkpoint: cp, format: "jsonl" });
+  const { last, text } = lastSay(ds.jsonl!);
+  assert.doesNotMatch(text, /Diagnosis:/);
+  assert.match(text, /Hypotheses \(not yet confirmed[^\n]*\n- roundCents may/);
+  const think = last.content.find((c: any) => c.type === "thinking")?.thinking ?? "";
+  assert.match(think, /still hypotheses/);
+  assert.throws(() => validateCheckpoint({ ...cp, primer: { diagnosis: [], edit_plan: [] } }), /primer\.diagnosis/);
 });
 
 test("prefixThinking off on a plaintext_inject dialect warns", async () => {
