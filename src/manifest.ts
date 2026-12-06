@@ -1,4 +1,4 @@
-import { existsSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 
 export type ThinkingLevel = "off" | "low" | "high" | "max";
@@ -27,6 +27,38 @@ export interface RepoInfo {
   dirty?: boolean;
 }
 
+/** Targeted line-range read; mirrors Pi's `read` tool args (offset is 1-based). */
+export interface FileSlice {
+  path: string;
+  offset?: number;
+  limit?: number;
+  /** Symbols this slice covers (informational; rendered nowhere by default). */
+  symbols?: string[];
+}
+
+/** A plain path (whole-file read) or a line-range slice. */
+export type FileSpec = string | FileSlice;
+
+/** Deterministic structural map (e.g. from `remember checkpoint`). */
+export interface RepoMap {
+  /** Compact symbol outlines: `path: Sym(L1-L2), ...`. Rendered into the closing turn. */
+  symbols?: string[];
+  /** Repo-relative paths listed by a real `git ls-files` call in Turn 2. */
+  tree_paths?: string[];
+}
+
+/** Settled own-voice primer rendered into the closing assistant turn. */
+export interface CheckpointPrimer {
+  /** Code-grounded root causes / current-state facts. */
+  diagnosis: string[];
+  /** Settled design choices closing open ambiguities. */
+  decisions?: string[];
+  /** Ordered edit sequence. */
+  edit_plan: { path: string; change: string }[];
+  /** Approaches already ruled out. */
+  dead_ends?: string[];
+}
+
 export interface CuratedCheckpoint {
   schema_version: 2;
   repo?: RepoInfo;
@@ -37,7 +69,9 @@ export interface CuratedCheckpoint {
     write_paths?: string[];
   };
   recommended_thinking: ThinkingLevel;
-  files: string[];
+  files: FileSpec[];
+  repo_map?: RepoMap;
+  primer?: CheckpointPrimer;
   baseline_cmd?: string;
   verified_invariants?: string[];
   verified_pitfalls?: string[];
@@ -52,12 +86,22 @@ export interface CuratedCheckpoint {
   };
   options?: {
     maxReadBytes?: number;
+    /** Whole-file read cap; larger unsliced files are downgraded to a header read (default 16_000). */
+    maxSingleFileBytes?: number;
     prompt_style?: PromptStyle;
   };
 }
 
 const THINKING: ThinkingLevel[] = ["off", "low", "high", "max"];
 const STYLES: PromptStyle[] = ["plain", "contract", "prose"];
+
+export const DEFAULT_MAX_READ_BYTES = 48_000;
+export const DEFAULT_MAX_SINGLE_FILE_BYTES = 16_000;
+/** Lines read from an oversized unsliced file. */
+export const HEADER_LINES = 100;
+
+export const filePath = (f: FileSpec): string => (typeof f === "string" ? f : f.path);
+export const normalizeFileSpec = (f: FileSpec): FileSlice => (typeof f === "string" ? { path: f } : f);
 
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -88,6 +132,9 @@ export function validateCheckpoint(raw: unknown): CuratedCheckpoint {
     if (!Array.isArray(v)) return void errs.push(`${at}: expected array`);
     v.forEach((x, i) => str(x, `${at}[${i}]`, true));
   };
+  const posInt = (v: unknown, at: string) => {
+    if (v !== undefined && !(Number.isInteger(v) && (v as number) >= 1)) errs.push(`${at}: expected integer >= 1`);
+  };
   const oneOf = (v: unknown, at: string, vals: readonly unknown[]) => {
     if (v !== undefined && !vals.includes(v)) errs.push(`${at}: expected one of ${vals.join("|")}`);
   };
@@ -96,7 +143,7 @@ export function validateCheckpoint(raw: unknown): CuratedCheckpoint {
     raw,
     "checkpoint",
     [
-      "schema_version", "repo", "task", "recommended_thinking", "files", "baseline_cmd",
+      "schema_version", "repo", "task", "recommended_thinking", "files", "repo_map", "primer", "baseline_cmd",
       "verified_invariants", "verified_pitfalls", "verification_state", "continuation",
       "orient_think", "closing_anchor", "options",
     ],
@@ -123,7 +170,45 @@ export function validateCheckpoint(raw: unknown): CuratedCheckpoint {
     list(task.write_paths, "task.write_paths");
   }
   oneOf(cp.recommended_thinking, "recommended_thinking", THINKING);
-  if (cp.files !== undefined) list(cp.files, "files");
+  if (cp.files !== undefined) {
+    if (!Array.isArray(cp.files)) errs.push("files: expected array");
+    else cp.files.forEach((f, i) => {
+      if (typeof f === "string") return str(f, `files[${i}]`, true);
+      const s = obj(f, `files[${i}]`, ["path", "offset", "limit", "symbols"], ["path"]);
+      if (s) {
+        str(s.path, `files[${i}].path`, true);
+        posInt(s.offset, `files[${i}].offset`);
+        posInt(s.limit, `files[${i}].limit`);
+        list(s.symbols, `files[${i}].symbols`);
+      }
+    });
+  }
+  if (cp.repo_map !== undefined) {
+    const m = obj(cp.repo_map, "repo_map", ["symbols", "tree_paths"]);
+    if (m) {
+      list(m.symbols, "repo_map.symbols");
+      list(m.tree_paths, "repo_map.tree_paths");
+    }
+  }
+  if (cp.primer !== undefined) {
+    const p = obj(cp.primer, "primer", ["diagnosis", "decisions", "edit_plan", "dead_ends"], ["diagnosis", "edit_plan"]);
+    if (p) {
+      list(p.diagnosis, "primer.diagnosis");
+      if (Array.isArray(p.diagnosis) && !p.diagnosis.length) errs.push("primer.diagnosis: expected non-empty array");
+      list(p.decisions, "primer.decisions");
+      list(p.dead_ends, "primer.dead_ends");
+      if (p.edit_plan !== undefined) {
+        if (!Array.isArray(p.edit_plan)) errs.push("primer.edit_plan: expected array");
+        else p.edit_plan.forEach((x, i) => {
+          const e = obj(x, `primer.edit_plan[${i}]`, ["path", "change"], ["path", "change"]);
+          if (e) {
+            str(e.path, `primer.edit_plan[${i}].path`, true);
+            str(e.change, `primer.edit_plan[${i}].change`, true);
+          }
+        });
+      }
+    }
+  }
   str(cp.baseline_cmd, "baseline_cmd", true);
   list(cp.verified_invariants, "verified_invariants");
   list(cp.verified_pitfalls, "verified_pitfalls");
@@ -150,12 +235,10 @@ export function validateCheckpoint(raw: unknown): CuratedCheckpoint {
     }
   }
   if (cp.options !== undefined) {
-    const o = obj(cp.options, "options", ["maxReadBytes", "prompt_style"]);
+    const o = obj(cp.options, "options", ["maxReadBytes", "maxSingleFileBytes", "prompt_style"]);
     if (o) {
-      const m = o.maxReadBytes;
-      if (m !== undefined && !(Number.isInteger(m) && (m as number) >= 1)) {
-        errs.push("options.maxReadBytes: expected integer >= 1");
-      }
+      posInt(o.maxReadBytes, "options.maxReadBytes");
+      posInt(o.maxSingleFileBytes, "options.maxSingleFileBytes");
       oneOf(o.prompt_style, "options.prompt_style", STYLES);
     }
   }
@@ -163,33 +246,83 @@ export function validateCheckpoint(raw: unknown): CuratedCheckpoint {
   return raw as CuratedCheckpoint;
 }
 
-/** Enforce byte budget on curated files against live disk; preserves priority order. */
+/** UTF-8 bytes of lines [offset, offset+limit) — the same window Pi's `read` returns. */
+function sliceBytes(full: string, offset = 1, limit?: number): number {
+  const lines = readFileSync(full, "utf8").split("\n");
+  const start = offset - 1;
+  return Buffer.byteLength(lines.slice(start, limit === undefined ? undefined : start + limit).join("\n"), "utf8");
+}
+
+export interface SelectFilesResult {
+  selected: FileSlice[];
+  omitted: string[];
+  /** Unsliced files over the per-file cap, read as a `HEADER_LINES` header instead. */
+  downgraded: string[];
+  bytes: number;
+}
+
+/**
+ * Enforce total + per-file byte budgets against live disk, preserving priority order.
+ * Whole files up to `maxSingleFileBytes`; explicit slices are charged their slice bytes;
+ * an oversized unsliced file becomes a header read so it cannot starve later (smaller) targets.
+ * The first two entries ignore the total budget (never the per-file cap).
+ */
 export function selectFiles(
   cwd: string,
-  files: string[],
-  maxBytes = 48_000,
-): { selected: string[]; omitted: string[]; bytes: number } {
-  const selected: string[] = [];
+  files: FileSpec[],
+  maxBytes = DEFAULT_MAX_READ_BYTES,
+  maxSingleFileBytes = DEFAULT_MAX_SINGLE_FILE_BYTES,
+): SelectFilesResult {
+  const selected: FileSlice[] = [];
   const omitted: string[] = [];
+  const downgraded: string[] = [];
   const seen = new Set<string>();
+  const whole = new Set<string>();
+  const cap = maxSingleFileBytes;
   let used = 0;
+  const omit = (p: string) => {
+    if (!omitted.includes(p) && !selected.some((s) => s.path === p)) omitted.push(p);
+  };
 
-  for (const path of files) {
-    if (!path || seen.has(path)) continue;
-    seen.add(path);
+  for (const spec of files.map(normalizeFileSpec)) {
+    const path = spec.path?.trim().replace(/^\.\//, "");
+    if (!path || whole.has(path)) continue;
+    const sliced = spec.offset !== undefined || spec.limit !== undefined;
+    const key = `${path}:${spec.offset ?? ""}:${spec.limit ?? ""}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
     const full = join(cwd, path);
-    if (!existsSync(full)) {
-      omitted.push(path);
+    if (!existsSync(full) || !statSync(full).isFile()) {
+      omit(path);
       continue;
     }
     const size = statSync(full).size;
+    let entry: FileSlice;
+    let cost: number;
+    if (sliced) {
+      entry = {
+        path,
+        ...(spec.offset !== undefined ? { offset: spec.offset } : {}),
+        ...(spec.limit !== undefined ? { limit: spec.limit } : {}),
+        ...(spec.symbols?.length ? { symbols: spec.symbols } : {}),
+      };
+      cost = sliceBytes(full, spec.offset, spec.limit);
+    } else if (size <= cap) {
+      entry = { path };
+      cost = size;
+    } else {
+      entry = { path, offset: 1, limit: HEADER_LINES };
+      cost = sliceBytes(full, 1, HEADER_LINES);
+    }
     const must = selected.length < 2;
-    if (!must && (used + Math.min(size, 50_000) > maxBytes || size > 24_000)) {
-      omitted.push(path);
+    if (cost > cap || (!must && used + cost > maxBytes)) {
+      omit(path);
       continue;
     }
-    selected.push(path);
-    used += Math.min(size, 50_000);
+    if (!sliced && size > cap) downgraded.push(path);
+    if (!sliced && size <= cap) whole.add(path);
+    selected.push(entry);
+    used += cost;
   }
-  return { selected, omitted, bytes: used };
+  return { selected, omitted, downgraded, bytes: used };
 }

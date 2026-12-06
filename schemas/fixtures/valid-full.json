@@ -3,7 +3,14 @@
   "repo": { "root": "/tmp/repo", "head": "d1c4448", "branch": "main", "dirty": false },
   "task": { "goal": "Fix rounding in money.js", "targets": ["src/money.js"], "write_paths": ["src/money.js"] },
   "recommended_thinking": "high",
-  "files": ["src/money.js", "test/money.test.js"],
+  "files": ["src/money.js", { "path": "test/money.test.js", "offset": 1, "limit": 40, "symbols": ["roundCents"] }],
+  "repo_map": { "symbols": ["src/money.js: roundCents(3-12)"], "tree_paths": ["src", "test"] },
+  "primer": {
+    "diagnosis": ["roundCents uses toFixed on floats."],
+    "decisions": ["Round on integer cents."],
+    "edit_plan": [{ "path": "src/money.js", "change": "round via Math.round(x * 100)" }],
+    "dead_ends": ["Number.EPSILON nudge"]
+  },
   "baseline_cmd": "node --test test/money.test.js",
   "verified_invariants": ["Amounts are integer cents."],
   "verified_pitfalls": ["toFixed() rounds half-to-even on some inputs."],
@@ -14,5 +21,5 @@
   "continuation": { "goal": "Correct rounding", "approach": "Round on cents", "next": "Edit money.js" },
   "orient_think": "Check money.js first.",
   "closing_anchor": { "think": "Baseline red.", "say": "Context loaded. Next: implement." },
-  "options": { "maxReadBytes": 32000, "prompt_style": "contract" }
+  "options": { "maxReadBytes": 32000, "maxSingleFileBytes": 16000, "prompt_style": "contract" }
 }

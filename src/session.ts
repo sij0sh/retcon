@@ -10,7 +10,17 @@ import type { DialectKind } from "./dialects/types.ts";
 import { resolveEmitter, type Harness } from "./emitters/index.ts";
 import { executeSteps, piRunner, type ExecutedTurn, type WorkspaceRunner } from "./executor.ts";
 import { compileSteps, gitState, renderRecallPacket, turn1For, type PreludeMode } from "./ir.ts";
-import { selectFiles, validateCheckpoint, type CuratedCheckpoint, type PromptStyle, type ThinkingLevel } from "./manifest.ts";
+import {
+  DEFAULT_MAX_READ_BYTES,
+  DEFAULT_MAX_SINGLE_FILE_BYTES,
+  filePath,
+  selectFiles,
+  validateCheckpoint,
+  type CuratedCheckpoint,
+  type FileSlice,
+  type PromptStyle,
+  type ThinkingLevel,
+} from "./manifest.ts";
 import { runHook, type PluginContext, type RetconPlugin } from "./plugins.ts";
 import { approxTokens, type Msg } from "./prune.ts";
 import { editedPaths, pairIntegrity, prepareTail, rebaseMessages, refreshTailReads, type TailReport } from "./splice.ts";
@@ -67,8 +77,17 @@ export interface CompileResult {
   source?: string;
   jsonl?: string;
   thinking: ThinkingLevel;
+  /** Unique paths read in the prefix (whole or sliced). */
   files: string[];
+  /** Exact reads issued, in order (slices carry offset/limit). */
+  fileSlices: FileSlice[];
   omitted: string[];
+  /** Oversize unsliced files read as a header only. */
+  downgraded: string[];
+  /** Closing turn carries a primer (diagnosis / decisions / edit plan). */
+  hasPrimer: boolean;
+  /** Non-fatal shaping hazards (e.g. thinkingless prefix on a plaintext-thinking dialect). */
+  warnings: string[];
   readBytes: number;
   approxTokens: number;
   messageCount: number;
@@ -141,15 +160,26 @@ export async function compileSession(req: CompileRequest): Promise<CompileResult
   const ctx: PluginContext = { cwd: req.cwd, provider, model, thinking, dialect: dialect.kind };
   if (req.plugins?.length) cp = validateCheckpoint(await runHook(req.plugins, "checkpoint", cp, ctx));
 
+  const warnings: string[] = [];
+  // momentum-s0: a thinkingless prefix + "[Earlier turns ran without reasoning…]" note stalled DeepSeek (0 edits in 30 min).
+  if (prefixThinking === "off" && thinking !== "off" && dialect.kind === "plaintext_inject") {
+    warnings.push("prefixThinking=off on a plaintext_inject dialect: known to cause post-fork over-deliberation; prefer the live thinking level");
+  }
+
   // 0. Tail: prepared first so the prefix can skip files the tail itself changes.
   const tail = req.tail?.length
     ? prepareTail(req.tail, { dialect: prefixThinking === "off" ? "none" : dialect.kind, prune: req.tailPrune, maxTailTokens: req.maxTailTokens })
     : undefined;
   const tailEdited = tail ? editedPaths(tail.messages) : [];
-  const planned = cp.files.filter((f) => !tailEdited.includes(f.replace(/^\.\//, "")));
+  const planned = cp.files.filter((f) => !tailEdited.includes(filePath(f).replace(/^\.\//, "")));
 
   // 1. Plan
-  const { selected, omitted, bytes } = selectFiles(req.cwd, planned, cp.options?.maxReadBytes ?? 48_000);
+  const { selected, omitted, downgraded, bytes } = selectFiles(
+    req.cwd,
+    planned,
+    cp.options?.maxReadBytes ?? DEFAULT_MAX_READ_BYTES,
+    cp.options?.maxSingleFileBytes ?? DEFAULT_MAX_SINGLE_FILE_BYTES,
+  );
   const effective: CuratedCheckpoint = { ...cp, files: selected };
   const turn1 = turn1For(effective, prelude);
   const repo = gitState(req.cwd);
@@ -157,7 +187,7 @@ export async function compileSession(req: CompileRequest): Promise<CompileResult
   const steps = await runHook(
     req.plugins,
     "steps",
-    compileSteps(effective, repo, prefixThinking, { includeGitDiff: req.includeGitDiff, excludeDiffPaths: tailEdited, prelude }),
+    compileSteps(effective, repo, prefixThinking, { includeGitDiff: req.includeGitDiff, excludeDiffPaths: tailEdited, prelude, downgraded }),
     ctx,
   );
 
@@ -208,8 +238,12 @@ export async function compileSession(req: CompileRequest): Promise<CompileResult
     ...(dropFiles ? {} : { path: emitted.path, fork: emitted.fork, source: emitted.source }),
     ...(format === "jsonl" ? { jsonl: emitted.jsonl } : {}),
     thinking,
-    files: selected,
+    files: [...new Set(selected.map((f) => f.path))],
+    fileSlices: selected,
     omitted,
+    downgraded,
+    hasPrimer: Boolean(effective.primer),
+    warnings,
     readBytes: bytes,
     approxTokens: approxTokens(messages),
     messageCount: messages.length,

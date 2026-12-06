@@ -8,7 +8,18 @@
   "required": ["schema_version", "task", "recommended_thinking", "files", "closing_anchor"],
   "$defs": {
     "nonEmpty": { "type": "string", "minLength": 1 },
-    "stringList": { "type": "array", "items": { "$ref": "#/$defs/nonEmpty" } }
+    "stringList": { "type": "array", "items": { "$ref": "#/$defs/nonEmpty" } },
+    "fileSlice": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path"],
+      "properties": {
+        "path": { "$ref": "#/$defs/nonEmpty" },
+        "offset": { "type": "integer", "minimum": 1 },
+        "limit": { "type": "integer", "minimum": 1 },
+        "symbols": { "$ref": "#/$defs/stringList" }
+      }
+    }
   },
   "properties": {
     "schema_version": { "const": 2 },
@@ -33,7 +44,40 @@
       }
     },
     "recommended_thinking": { "enum": ["off", "low", "high", "max"] },
-    "files": { "$ref": "#/$defs/stringList" },
+    "files": {
+      "type": "array",
+      "items": { "oneOf": [{ "$ref": "#/$defs/nonEmpty" }, { "$ref": "#/$defs/fileSlice" }] }
+    },
+    "repo_map": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "symbols": { "$ref": "#/$defs/stringList" },
+        "tree_paths": { "$ref": "#/$defs/stringList" }
+      }
+    },
+    "primer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["diagnosis", "edit_plan"],
+      "properties": {
+        "diagnosis": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/nonEmpty" } },
+        "decisions": { "$ref": "#/$defs/stringList" },
+        "edit_plan": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["path", "change"],
+            "properties": {
+              "path": { "$ref": "#/$defs/nonEmpty" },
+              "change": { "$ref": "#/$defs/nonEmpty" }
+            }
+          }
+        },
+        "dead_ends": { "$ref": "#/$defs/stringList" }
+      }
+    },
     "baseline_cmd": { "$ref": "#/$defs/nonEmpty" },
     "verified_invariants": { "$ref": "#/$defs/stringList" },
     "verified_pitfalls": { "$ref": "#/$defs/stringList" },
@@ -74,6 +118,7 @@
       "additionalProperties": false,
       "properties": {
         "maxReadBytes": { "type": "integer", "minimum": 1 },
+        "maxSingleFileBytes": { "type": "integer", "minimum": 1 },
         "prompt_style": { "enum": ["plain", "contract", "prose"] }
       }
     }

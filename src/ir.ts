@@ -1,6 +1,6 @@
 // Stage 1 — Planner: CuratedCheckpoint + git state → Step[] (turn-plan IR). Pure; no tool execution.
 import { execFileSync } from "node:child_process";
-import type { CuratedCheckpoint, ThinkingLevel } from "./manifest.ts";
+import { filePath, normalizeFileSpec, type CuratedCheckpoint, type FileSlice, type ThinkingLevel } from "./manifest.ts";
 
 export type Call =
   | { tool: "read"; args: { path: string; offset?: number; limit?: number } }
@@ -165,7 +165,7 @@ export function renderRecallPacket(cp: CuratedCheckpoint): RecallPacket {
     ),
   ];
   if (!rows.length) lines.push("(no rows)");
-  const related = [...new Set([...cp.files, ...paths])];
+  const related = [...new Set([...cp.files.map(filePath), ...paths])];
   if (related.length) lines.push("", `related files: ${related.join(", ")}`);
   if (cp.baseline_cmd) lines.push(`baseline: ${cp.baseline_cmd}`);
   lines.push("", "Leads are evidence only — verify against current source before editing.");
@@ -181,6 +181,52 @@ export interface CompileStepsOptions {
   excludeDiffPaths?: string[];
   /** "recall": emulate a `remember investigate` lookup before the reads (default "none"). */
   prelude?: PreludeMode;
+  /** Unsliced oversize files that `selectFiles` downgraded to header reads (noted in the closing turn). */
+  downgraded?: string[];
+}
+
+const toReadCall = (f: FileSlice): Call => ({
+  tool: "read",
+  args: {
+    path: f.path,
+    ...(f.offset !== undefined ? { offset: f.offset } : {}),
+    ...(f.limit !== undefined ? { limit: f.limit } : {}),
+  },
+});
+
+const bullets = (xs: string[]) => xs.map((x) => `- ${x}`).join("\n");
+
+/**
+ * Closing assistant turn. Verbatim `closing_anchor` unless the checkpoint carries a repo_map symbol
+ * index, a primer, or files were downgraded to header reads — then those are appended in own voice.
+ */
+export function renderClosingAnchor(
+  cp: CuratedCheckpoint,
+  opts?: { downgraded?: string[] },
+): { think?: string; say: string } {
+  const symbols = cp.repo_map?.symbols ?? [];
+  const downgraded = opts?.downgraded ?? [];
+  const p = cp.primer;
+  if (!p && !symbols.length && !downgraded.length) return { ...cp.closing_anchor };
+  const sections = [cp.closing_anchor.say.trimEnd()];
+  if (downgraded.length) {
+    sections.push(`Only the first lines of ${downgraded.join(", ")} are loaded (large files); read with offset/limit for more.`);
+  }
+  if (symbols.length) sections.push(`Symbol map (line ranges):\n${bullets(symbols)}`);
+  if (p) {
+    sections.push(`Diagnosis:\n${bullets(p.diagnosis)}`);
+    if (p.decisions?.length) sections.push(`Settled choices:\n${bullets(p.decisions)}`);
+    if (p.dead_ends?.length) sections.push(`Ruled out:\n${bullets(p.dead_ends)}`);
+    if (p.edit_plan.length) {
+      sections.push(`Edit sequence:\n${p.edit_plan.map((e, i) => `${i + 1}. \`${e.path}\`: ${e.change}`).join("\n")}`);
+    }
+  }
+  const think =
+    cp.closing_anchor.think ??
+    (p
+      ? `Causes and locations are confirmed on disk. Starting edits: ${[...new Set(p.edit_plan.map((e) => e.path))].slice(0, 3).join(", ") || "per plan"}.`
+      : undefined);
+  return { ...(think !== undefined ? { think } : {}), say: sections.join("\n\n") };
 }
 
 const shellQuote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
@@ -229,17 +275,23 @@ export function compileSteps(
       args: { command: `git diff --stat${pathspec} && git diff --no-color${pathspec} | head -c ${maxBytes}` },
     });
   }
+  const treePaths = (cp.repo_map?.tree_paths ?? []).map((p) => p.trim()).filter(Boolean);
+  const gitCmd =
+    "git status -sb && git log -n 5 --oneline" +
+    (treePaths.length ? ` && git ls-files -- ${treePaths.map(shellQuote).join(" ")} | head -n 120` : "");
+  const files = cp.files.map(normalizeFileSpec);
+  const filePaths = [...new Set(files.map((f) => f.path))];
   const orientCalls: Call[] = [
-    ...(repo.repo ? [{ tool: "bash" as const, args: { command: "git status -sb && git log -n 5 --oneline" } }] : []),
+    ...(repo.repo ? [{ tool: "bash" as const, args: { command: gitCmd } }] : []),
     ...diffCalls,
-    ...cp.files.map((path): Call => ({ tool: "read", args: { path } })),
+    ...files.map(toReadCall),
   ];
   if (orientCalls.length) {
     const lead = cp.verified_pitfalls?.[0] ?? cp.verified_invariants?.[0];
     const rationale = recall
       ? [
           lead ? `Packet flags: ${clip(lead, 140)}` : "Packet has no pitfalls.",
-          cp.files.length ? `Leads point at ${cp.files.join(", ")}.` : "",
+          filePaths.length ? `Leads point at ${filePaths.join(", ")}.` : "",
           "Checking current state on disk.",
         ].filter(Boolean).join(" ")
       : undefined;
@@ -261,12 +313,11 @@ export function compileSteps(
     });
   }
 
-  // Turn 4: Closing status anchor restating the task. Always a completed assistant turn (stop).
+  // Turn 4: Closing status anchor (+ symbol map / primer). Always a completed assistant turn (stop).
+  const closing = renderClosingAnchor(cp, { downgraded: opts?.downgraded });
   steps.push({
-    ...(useThink
-      ? { think: cp.closing_anchor.think ?? "Files and baseline loaded. Ready to implement." }
-      : {}),
-    say: cp.closing_anchor.say,
+    ...(useThink ? { think: closing.think ?? "Files and baseline loaded. Ready to implement." } : {}),
+    say: closing.say,
   });
 
   return steps;

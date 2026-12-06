@@ -3,18 +3,29 @@ export { compileSession, CONTINUE_PROMPT, continuePromptFor, type CompileRequest
 export { compileCheckpoint } from "./compile.ts";
 export { DEFAULT_MODEL, DEFAULT_PROVIDER, DEFAULT_THINKING } from "./defaults.ts";
 export {
+  DEFAULT_MAX_READ_BYTES,
+  DEFAULT_MAX_SINGLE_FILE_BYTES,
+  filePath,
+  HEADER_LINES,
+  normalizeFileSpec,
   selectFiles,
   validateCheckpoint,
+  type CheckpointPrimer,
   type ContinuationState,
   type CuratedCheckpoint,
+  type FileSlice,
+  type FileSpec,
   type PromptStyle,
   type RepoInfo,
+  type RepoMap,
+  type SelectFilesResult,
   type ThinkingLevel,
   type VerificationItem,
 } from "./manifest.ts";
 export {
   compileSteps,
   gitState,
+  renderClosingAnchor,
   renderExecuteContract,
   renderProse,
   renderRecallPacket,

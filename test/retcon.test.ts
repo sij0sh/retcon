@@ -56,7 +56,7 @@ test("manifest: selectFiles enforces budget, deduplicates, and preserves up to 2
     10, // tiny budget: first 2 existing files must still be kept, others omitted
   );
 
-  assert.deepEqual(selected, ["src/discounts.js", "src/cache.js"]);
+  assert.deepEqual(selected, [{ path: "src/discounts.js" }, { path: "src/cache.js" }]);
   assert.ok(omitted.includes("src/nonexistent.js"));
   assert.ok(omitted.includes("src/invoice.js"));
   assert.ok(bytes > 0);

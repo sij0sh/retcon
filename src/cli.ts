@@ -20,6 +20,7 @@ import {
 
 const USAGE = `Usage:
   retcon compile --cwd <dir> [--checkpoint <file> | --goal <text> --files a,b] [--baseline <cmd>] [--thinking off|low|high|max] [--prompt-style plain|contract|prose]
+                 [--max-single-file-bytes <n>]
                  [--harness pi|messages] [--dialect deepseek|signed|instruct] [--provider <p>] [--model <m>] [--out-dir <dir>] [--stdout | --json]
                  [--prelude none|recall] [--prefix-thinking off|low|high|max] [--prefix-provider <p>] [--prefix-model <m>]
   retcon prune <session.jsonl> --cwd <dir> [--out-dir <dir>] [--refresh] [--keep-paths a,b] [--json]
@@ -50,7 +51,13 @@ function promptStyle(): PromptStyle | undefined {
 /** Apply the CLI prompt style on top of a checkpoint without dropping its other options. */
 function withPromptStyle(cp: CuratedCheckpoint): CuratedCheckpoint {
   const style = promptStyle();
-  return style ? { ...cp, options: { ...cp.options, prompt_style: style } } : cp;
+  const single = opt("max-single-file-bytes");
+  const options = {
+    ...cp.options,
+    ...(style ? { prompt_style: style } : {}),
+    ...(single ? { maxSingleFileBytes: Number(single) } : {}),
+  };
+  return style || single ? validateCheckpoint({ ...cp, options }) : cp;
 }
 
 function prelude(): PreludeMode | undefined {
@@ -123,6 +130,7 @@ async function main() {
       const child = spawnSync("pi", ["--session", result.fork!], { cwd, stdio: "inherit" });
       process.exit(child.status ?? 0);
     }
+    for (const w of result.warnings) console.error(`retcon: warning: ${w}`);
     if (stdout) process.stdout.write(result.jsonl ?? "");
     else console.log(flag("json") ? JSON.stringify(result, null, 2) : result.path);
     return;
