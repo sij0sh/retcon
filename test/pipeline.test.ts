@@ -139,3 +139,99 @@ test("boundary: src/ is zero-LLM and never imports bench/fixture code", () => {
     assert.ok(!/createAgentSession|ModelRuntime/.test(s), `${f} makes LLM calls`);
   }
 });
+
+// ---------- momentum: recall prelude + fork-boundary transitions ----------
+const RECALL_CP: CuratedCheckpoint = {
+  ...CP,
+  task: { goal: "Fix rounding in money.js", targets: ["src/money.js"] },
+  verified_invariants: ["Never change the public API of money.js"],
+  verified_pitfalls: ["toFixed rounds half-even on some inputs"],
+  verification_state: [{ status: "verified", text: "tax.js is unaffected" }],
+};
+const parse = (jsonl: string) => jsonl.trim().split("\n").map((l) => JSON.parse(l));
+const msgsOf = (lines: any[]) => lines.filter((l) => l.type === "message").map((l) => l.message);
+
+test("recall prelude: verbatim goal, recorded remember call (not run), rationale + real reads, ledger", async () => {
+  const seen: string[] = [];
+  const { piRunner } = await import("../src/executor.ts");
+  const real = piRunner(FIXTURE);
+  const runner = { execute: (c: any, id: string) => (seen.push(c.args.command ?? c.args.path), real.execute(c, id)) };
+  const r = await compileSession({ cwd: FIXTURE, checkpoint: RECALL_CP, prelude: "recall", runner, format: "jsonl" });
+  assert.equal(r.prelude, "recall");
+  const msgs = msgsOf(parse(r.jsonl!));
+  assert.equal(msgs[0].content[0].text, "Fix rounding in money.js");
+  const recallCall = msgs[1].content.find((c: any) => c.type === "toolCall");
+  assert.match(recallCall.arguments.command, /^remember investigate '.*' --path 'src\/money\.js' --format table$/);
+  assert.deepEqual(Object.keys(recallCall.arguments), ["command"]);
+  assert.ok(!seen.some((s) => /^remember/.test(s)), "recorded call never reaches the runner");
+  const packet = msgs[2].content[0].text;
+  assert.match(packet, /^ok \| investigate \| 3 of 3 rows/);
+  assert.match(packet, /pitfall \| session \| unverified \| toFixed/);
+  assert.match(packet, /verification \| session \| unverified \(recorded verified\)/);
+  assert.match(packet, /verify against current source/);
+  const orient = msgs[3];
+  assert.match(orient.content.find((c: any) => c.type === "text").text, /Packet flags: toFixed.*Leads point at src\/money\.js, src\/tax\.js\./);
+  assert.ok(orient.content.some((c: any) => c.type === "toolCall" && c.name === "read"));
+  const last = msgs.at(-1);
+  assert.equal(last.stopReason, "stop");
+  assert.match(last.content.find((c: any) => c.type === "text").text, /Confirmed on disk this session: read src\/money\.js, src\/tax\.js; baseline ok\. Packet items not re-checkable here: 3\./);
+  assert.equal(r.turn1Chars, "Fix rounding in money.js".length);
+});
+
+test("recall prelude: none keeps the existing plan byte-identical", async () => {
+  const a = await compileSession({ cwd: FIXTURE, checkpoint: CP, format: "jsonl" });
+  const b = await compileSession({ cwd: FIXTURE, checkpoint: CP, prelude: "none", format: "jsonl" });
+  assert.equal(a.turn1Sha256, b.turn1Sha256);
+  assert.equal(a.messageCount, b.messageCount);
+  assert.equal(a.continuePrompt, "Proceed with the task.");
+});
+
+test("prefixThinking off: zero thinking, boundary switch after messages, live dialect kept", async () => {
+  const outDir = tmp();
+  const r = await compileSession({
+    cwd: FIXTURE, checkpoint: CP, outDir, target: { thinking: "low", prefixThinking: "off" },
+  });
+  assert.equal(r.dialect, "plaintext_inject");
+  assert.equal(r.thinking, "low");
+  assert.equal(r.prefixThinking, "off");
+  assert.match(r.continuePrompt, /^Proceed with the task\.\n\n\[Earlier turns ran without reasoning; reasoning is now on \(low\)\.\]$/);
+  const lines = parse(readFileSync(r.fork!, "utf8"));
+  assert.equal(thinkingBlocks(lines).length, 0);
+  const tl = lines.filter((l) => l.type === "thinking_level_change");
+  assert.deepEqual(tl.map((l) => l.thinkingLevel), ["off", "low"]);
+  const firstMsg = lines.findIndex((l) => l.type === "message");
+  const lastMsg = lines.findLastIndex((l) => l.type === "message");
+  assert.ok(lines.indexOf(tl[0]) < firstMsg && lines.indexOf(tl[1]) > lastMsg);
+  const ts = lines.slice(1).map((l) => Date.parse(l.timestamp));
+  for (let i = 1; i < ts.length; i++) assert.ok(ts[i] >= ts[i - 1], `timestamps monotonic at ${i}`);
+  assert.ok(Date.parse(lines[lastMsg + 1].timestamp) > Date.parse(lines[lastMsg].timestamp));
+  for (const m of msgsOf(lines).filter((m: any) => m.role === "assistant")) assert.equal(m.thinkingLevel, "off");
+});
+
+test("prefix model switch: prefix stamped with scout model; Pi resolves live model + thinking", async () => {
+  const { SessionManager } = await import("@earendil-works/pi-coding-agent");
+  const outDir = tmp();
+  const r = await compileSession({
+    cwd: FIXTURE, checkpoint: CP, outDir,
+    target: { provider: "commandcode", model: "deepseek-v4.1-flash", thinking: "low", prefixThinking: "off", prefixModel: "deepseek/deepseek-chat" },
+  });
+  const lines = parse(readFileSync(r.fork!, "utf8"));
+  const mc = lines.filter((l) => l.type === "model_change");
+  assert.deepEqual(mc.map((l) => l.modelId), ["deepseek/deepseek-chat", "deepseek-v4.1-flash"]);
+  for (const m of msgsOf(lines).filter((m: any) => m.role === "assistant")) assert.equal(m.model, "deepseek/deepseek-chat");
+  assert.match(r.continuePrompt, /model is now deepseek-v4\.1-flash, reasoning is now on \(low\)/);
+  const ctx = SessionManager.open(r.fork!).buildSessionContext();
+  assert.deepEqual(ctx.model, { provider: "commandcode", modelId: "deepseek-v4.1-flash" });
+  assert.equal(ctx.thinkingLevel, "low");
+});
+
+test("cli: --prelude/--prefix-* flags reach the compile result; bad prelude rejected", () => {
+  const out = execFileSync(BIN, ["compile", "--cwd", FIXTURE, "--json", "--out-dir", tmp(), "--prelude", "recall", "--prefix-thinking", "off", "--prefix-model", "scout"], {
+    input: JSON.stringify(CP), encoding: "utf8",
+  });
+  const r = JSON.parse(out);
+  assert.equal(r.prelude, "recall");
+  assert.equal(r.prefixThinking, "off");
+  assert.equal(r.prefixModel, "scout");
+  assert.throws(() => execFileSync(BIN, ["compile", "--cwd", FIXTURE, "--stdout", "--prelude", "x"], { input: JSON.stringify(CP), stdio: "pipe" }));
+});

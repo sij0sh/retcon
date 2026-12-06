@@ -1,6 +1,6 @@
 // Stateless local HTTP bridge over compileSession(). No DB, no background state.
 //   POST /v1/compile  body: CompileRequest JSON ({cwd, checkpoint, target?, outDir?, format?})
-//                     or a raw CuratedCheckpoint with x-retcon-{cwd,harness,provider,model,thinking,dialect} headers.
+//                     or a raw CuratedCheckpoint with x-retcon-{cwd,harness,provider,model,thinking,dialect,prelude,prefix-*} headers.
 //   Accept: application/x-ndjson (or format "jsonl") → raw session JSONL; else JSON {path, fork, meta}.
 //   GET /healthz      → {ok:true}
 // Compiles read files and run baseline commands in `cwd`: bind to loopback only.
@@ -36,6 +36,7 @@ function toRequest(body: any, req: IncomingMessage): CompileRequest {
       refreshTailReads: body.refreshTailReads,
       includeGitDiff: body.includeGitDiff,
       parentSession: body.parentSession,
+      prelude: body.prelude,
     };
   }
   const h = (k: string) => {
@@ -53,7 +54,11 @@ function toRequest(body: any, req: IncomingMessage): CompileRequest {
       model: h("model"),
       thinking: h("thinking") as ThinkingLevel | undefined,
       dialect: h("dialect"),
+      prefixThinking: h("prefix-thinking") as ThinkingLevel | undefined,
+      prefixProvider: h("prefix-provider"),
+      prefixModel: h("prefix-model"),
     },
+    prelude: h("prelude") as CompileRequest["prelude"],
   };
 }
 

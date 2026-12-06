@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { writeForkedSession } from "./emitters/pi.ts";
 import { validateCheckpoint, type CuratedCheckpoint, type PromptStyle, type ThinkingLevel } from "./manifest.ts";
+import type { PreludeMode } from "./ir.ts";
 import { createRetconServer } from "./serve.ts";
 import { compileSession } from "./session.ts";
 import {
@@ -20,11 +21,13 @@ import {
 const USAGE = `Usage:
   retcon compile --cwd <dir> [--checkpoint <file> | --goal <text> --files a,b] [--baseline <cmd>] [--thinking off|low|high|max] [--prompt-style plain|contract|prose]
                  [--harness pi|messages] [--dialect deepseek|signed|instruct] [--provider <p>] [--model <m>] [--out-dir <dir>] [--stdout | --json]
+                 [--prelude none|recall] [--prefix-thinking off|low|high|max] [--prefix-provider <p>] [--prefix-model <m>]
   retcon prune <session.jsonl> --cwd <dir> [--out-dir <dir>] [--refresh] [--keep-paths a,b] [--json]
   retcon start --cwd <dir> [same options as compile]
   retcon serve [--port 7433] [--host 127.0.0.1]`;
 
 const PROMPT_STYLES: PromptStyle[] = ["plain", "contract", "prose"];
+const PRELUDES: PreludeMode[] = ["none", "recall"];
 
 const argv = process.argv.slice(2);
 const cmd = argv[0];
@@ -48,6 +51,13 @@ function promptStyle(): PromptStyle | undefined {
 function withPromptStyle(cp: CuratedCheckpoint): CuratedCheckpoint {
   const style = promptStyle();
   return style ? { ...cp, options: { ...cp.options, prompt_style: style } } : cp;
+}
+
+function prelude(): PreludeMode | undefined {
+  const raw = opt("prelude");
+  if (raw === undefined) return undefined;
+  if (!PRELUDES.includes(raw as PreludeMode)) throw new Error(`Unknown --prelude ${raw} (expected ${PRELUDES.join("|")})`);
+  return raw as PreludeMode;
 }
 
 function readCheckpoint(): CuratedCheckpoint {
@@ -97,12 +107,16 @@ async function main() {
       checkpoint,
       outDir,
       format: stdout ? "jsonl" : "file",
+      prelude: prelude(),
       target: {
         harness: cmd === "start" ? "pi" : (opt("harness") as any),
         provider: opt("provider"),
         model: opt("model"),
         thinking: opt("thinking") as ThinkingLevel | undefined,
         dialect: opt("dialect"),
+        prefixThinking: opt("prefix-thinking") as ThinkingLevel | undefined,
+        prefixProvider: opt("prefix-provider"),
+        prefixModel: opt("prefix-model"),
       },
     });
     if (cmd === "start") {

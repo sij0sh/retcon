@@ -12,22 +12,47 @@ export function writeForkedSession(
   sessionDir: string,
   messages: Msg[],
   startMs: number,
-  opts: { provider?: string; model?: string; thinking?: ThinkingLevel; parentSession?: string } = {},
+  opts: {
+    provider?: string;
+    model?: string;
+    thinking?: ThinkingLevel;
+    /** Identity the synthetic prefix ran under; differing values get switched back at the fork boundary. */
+    prefixProvider?: string;
+    prefixModel?: string;
+    prefixThinking?: ThinkingLevel;
+    parentSession?: string;
+  } = {},
 ) {
   mkdirSync(sessionDir, { recursive: true });
+  const tProvider = opts.provider ?? DEFAULT_PROVIDER;
+  const tModel = opts.model ?? DEFAULT_MODEL;
+  const tThinking = opts.thinking ?? DEFAULT_THINKING;
+  const pProvider = opts.prefixProvider ?? tProvider;
+  const pModel = opts.prefixModel ?? tModel;
+  const pThinking = opts.prefixThinking ?? tThinking;
   const src = SessionManager.create(cwd, join(sessionDir, "source"));
-  src.appendModelChange(opts.provider ?? DEFAULT_PROVIDER, opts.model ?? DEFAULT_MODEL);
-  src.appendThinkingLevelChange((opts.thinking ?? DEFAULT_THINKING) as any);
+  src.appendModelChange(pProvider, pModel);
+  src.appendThinkingLevelChange(pThinking as any);
   for (const m of messages) src.appendMessage(m as any);
+  // Fork boundary: the live session resumes under the target identity.
+  if (pProvider !== tProvider || pModel !== tModel) src.appendModelChange(tProvider, tModel);
+  if (pThinking !== tThinking) src.appendThinkingLevelChange(tThinking as any);
   const source = src.getSessionFile()!;
   if (!existsSync(source)) throw new Error("source session was not persisted");
 
   const lines = readFileSync(source, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+  // Leading metadata predates the first message; trailing (fork-boundary) metadata follows the last, monotonic.
   let i = 0;
+  let lastMsgTs = startMs;
+  let trailing = 0;
   for (const e of lines) {
-    e.timestamp = new Date(
-      e.type === "message" ? (messages[i++]?.timestamp ?? startMs) : startMs - 500,
-    ).toISOString();
+    let ts: number;
+    if (e.type === "message") {
+      ts = messages[i++]?.timestamp ?? startMs;
+      lastMsgTs = ts;
+    } else if (i === 0) ts = startMs - 500;
+    else ts = lastMsgTs + 250 * ++trailing;
+    e.timestamp = new Date(ts).toISOString();
   }
   writeFileSync(source, lines.map((l) => JSON.stringify(l)).join("\n") + "\n");
 

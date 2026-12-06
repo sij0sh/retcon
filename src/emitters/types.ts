@@ -11,6 +11,10 @@ export interface EmitContext {
   provider: string;
   model: string;
   thinking: ThinkingLevel;
+  /** Identity the synthetic prefix was shaped under (defaults to the live target). */
+  prefixProvider?: string;
+  prefixModel?: string;
+  prefixThinking?: ThinkingLevel;
   startMs: number;
   /** Pi: fork header `parentSession` override (defaults to the synthetic source session). */
   parentSession?: string;

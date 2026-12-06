@@ -8,8 +8,8 @@ import { DEFAULT_MODEL, DEFAULT_PROVIDER, DEFAULT_THINKING } from "./defaults.ts
 import { apiFor, resolveDialect } from "./dialects/index.ts";
 import type { DialectKind } from "./dialects/types.ts";
 import { resolveEmitter, type Harness } from "./emitters/index.ts";
-import { executeSteps, piRunner, type WorkspaceRunner } from "./executor.ts";
-import { compileSteps, gitState, renderTurn1 } from "./ir.ts";
+import { executeSteps, piRunner, type ExecutedTurn, type WorkspaceRunner } from "./executor.ts";
+import { compileSteps, gitState, renderRecallPacket, turn1For, type PreludeMode } from "./ir.ts";
 import { selectFiles, validateCheckpoint, type CuratedCheckpoint, type PromptStyle, type ThinkingLevel } from "./manifest.ts";
 import { runHook, type PluginContext, type RetconPlugin } from "./plugins.ts";
 import { approxTokens, type Msg } from "./prune.ts";
@@ -22,7 +22,14 @@ export interface CompileTarget {
   thinking?: ThinkingLevel;
   /** Dialect name/kind (deepseek|signed|instruct|plaintext_inject|signed_boundary|none); auto-resolved if omitted. */
   dialect?: string;
+  /** Thinking level the synthetic prefix is shaped under ("off": no seeded thinking). Defaults to `thinking`. */
+  prefixThinking?: ThinkingLevel;
+  /** Provider/model stamped on the synthetic prefix; the fork switches back to provider/model at the boundary. */
+  prefixProvider?: string;
+  prefixModel?: string;
 }
+
+export const CONTINUE_PROMPT = "Proceed with the task.";
 
 export interface CompileRequest {
   cwd: string;
@@ -46,6 +53,8 @@ export interface CompileRequest {
   includeGitDiff?: boolean | { maxBytes?: number };
   /** Pi: written as the fork header's `parentSession` (real parent instead of the synthetic source). */
   parentSession?: string;
+  /** "recall": verbatim goal, recorded `remember investigate` packet, then reads (default "none"). */
+  prelude?: PreludeMode;
   plugins?: RetconPlugin[];
 }
 
@@ -73,6 +82,45 @@ export interface CompileResult {
   tailReport?: TailReport;
   /** Planned files skipped because the tail edits them. */
   tailEdited: string[];
+  prelude: PreludeMode;
+  prefixThinking: ThinkingLevel;
+  prefixProvider: string;
+  prefixModel: string;
+  /** First live user message for the fork (notes a thinking/model switch at the boundary). */
+  continuePrompt: string;
+}
+
+/** Live prompt; a one-line bracketed note when the prefix ran under a different model or thinking level. */
+export function continuePromptFor(o: {
+  provider: string; model: string; thinking: ThinkingLevel;
+  prefixProvider: string; prefixModel: string; prefixThinking: ThinkingLevel;
+}): string {
+  const notes: string[] = [];
+  if (o.prefixProvider !== o.provider || o.prefixModel !== o.model) notes.push(`model is now ${o.model}`);
+  if (o.prefixThinking !== o.thinking) {
+    notes.push(o.prefixThinking === "off" ? `reasoning is now on (${o.thinking})` : `thinking is now ${o.thinking}`);
+  }
+  if (!notes.length) return CONTINUE_PROMPT;
+  const ran = o.prefixThinking === "off" ? "Earlier turns ran without reasoning" : `Earlier turns ran at thinking ${o.prefixThinking}`;
+  return `${CONTINUE_PROMPT}\n\n[${ran}; ${notes.join(", ")}.]`;
+}
+
+/** Recall prelude: append what this compile actually confirmed on disk to the closing turn. */
+function appendLedger(turns: ExecutedTurn[], baselineCmd: string | undefined, packetRows: number): ExecutedTurn[] {
+  const calls = turns.flatMap((t) => ("calls" in t ? t.calls : []));
+  const read = calls.filter((c) => c.tool === "read" && !c.result.isError).map((c) => (c.args as { path: string }).path);
+  const base = baselineCmd ? calls.find((c) => c.tool === "bash" && (c.args as { command: string }).command === baselineCmd) : undefined;
+  const parts = [`read ${read.length ? read.join(", ") : "nothing"}`];
+  if (base) parts.push(`baseline ${base.result.isError ? "failed" : "ok"}`);
+  const ledger = `Confirmed on disk this session: ${parts.join("; ")}. Packet items not re-checkable here: ${packetRows}.`;
+  const out = [...turns];
+  for (let i = out.length - 1; i >= 0; i--) {
+    const t = out[i];
+    if ("user" in t) break;
+    out[i] = { ...t, say: t.say ? `${t.say}\n\n${ledger}` : ledger };
+    break;
+  }
+  return out;
 }
 
 const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
@@ -84,13 +132,18 @@ export async function compileSession(req: CompileRequest): Promise<CompileResult
   const format = req.format ?? "file";
   let cp = validateCheckpoint(req.checkpoint);
   const thinking = t.thinking ?? cp.recommended_thinking ?? DEFAULT_THINKING;
+  const prefixThinking = t.prefixThinking ?? thinking;
+  const prefixProvider = t.prefixProvider ?? provider;
+  const prefixModel = t.prefixModel ?? model;
+  const prelude: PreludeMode = req.prelude ?? "none";
+  // Dialect follows the live target; the prefix is shaped with the prefix thinking level (off → no thinking).
   const dialect = resolveDialect({ dialect: t.dialect, provider, model, thinking });
   const ctx: PluginContext = { cwd: req.cwd, provider, model, thinking, dialect: dialect.kind };
   if (req.plugins?.length) cp = validateCheckpoint(await runHook(req.plugins, "checkpoint", cp, ctx));
 
   // 0. Tail: prepared first so the prefix can skip files the tail itself changes.
   const tail = req.tail?.length
-    ? prepareTail(req.tail, { dialect: dialect.kind, prune: req.tailPrune, maxTailTokens: req.maxTailTokens })
+    ? prepareTail(req.tail, { dialect: prefixThinking === "off" ? "none" : dialect.kind, prune: req.tailPrune, maxTailTokens: req.maxTailTokens })
     : undefined;
   const tailEdited = tail ? editedPaths(tail.messages) : [];
   const planned = cp.files.filter((f) => !tailEdited.includes(f.replace(/^\.\//, "")));
@@ -98,26 +151,29 @@ export async function compileSession(req: CompileRequest): Promise<CompileResult
   // 1. Plan
   const { selected, omitted, bytes } = selectFiles(req.cwd, planned, cp.options?.maxReadBytes ?? 48_000);
   const effective: CuratedCheckpoint = { ...cp, files: selected };
-  const turn1 = renderTurn1(effective);
+  const turn1 = turn1For(effective, prelude);
   const repo = gitState(req.cwd);
   const startMs = Date.now() - 3600e3;
   const steps = await runHook(
     req.plugins,
     "steps",
-    compileSteps(effective, repo, thinking, { includeGitDiff: req.includeGitDiff, excludeDiffPaths: tailEdited }),
+    compileSteps(effective, repo, prefixThinking, { includeGitDiff: req.includeGitDiff, excludeDiffPaths: tailEdited, prelude }),
     ctx,
   );
 
   // 2. Execute
   const runner = req.runner ?? piRunner(req.cwd);
-  const turns = await executeSteps(steps, runner);
+  const executed = await executeSteps(steps, runner);
+  const turns = prelude === "recall" ? appendLedger(executed, effective.baseline_cmd, renderRecallPacket(effective).rows) : executed;
   const tailMessages =
     tail && req.refreshTailReads && tail.messages.length
       ? (await refreshTailReads(tail.messages, { cwd: req.cwd, runner })).messages
       : (tail?.messages ?? []);
 
   // 3. Dialect (+ splice)
-  const prefix = dialect.shape(turns, { provider, model, thinking, api: apiFor(provider, model), startMs });
+  const prefix = dialect.shape(turns, {
+    provider: prefixProvider, model: prefixModel, thinking: prefixThinking, api: apiFor(prefixProvider, prefixModel), startMs,
+  });
   const spliced = tailMessages.length ? rebaseMessages(tailMessages, prefix.at(-1)?.timestamp ?? startMs) : [];
   const messages = await runHook(req.plugins, "messages", [...prefix, ...spliced], ctx);
   const integ = pairIntegrity(messages);
@@ -132,7 +188,8 @@ export async function compileSession(req: CompileRequest): Promise<CompileResult
   const temp = !req.outDir;
   const outDir = req.outDir ?? mkdtempSync(join(tmpdir(), "retcon-"));
   const emitted = emitter.emit(messages, {
-    cwd: req.cwd, outDir, provider, model, thinking, startMs, parentSession: req.parentSession,
+    cwd: req.cwd, outDir, provider, model, thinking, prefixProvider, prefixModel, prefixThinking,
+    startMs, parentSession: req.parentSession,
   });
   const dropFiles = temp && format === "jsonl";
   if (dropFiles) rmSync(outDir, { recursive: true, force: true });
@@ -164,5 +221,10 @@ export async function compileSession(req: CompileRequest): Promise<CompileResult
     tailMessages: spliced.length,
     ...(tail ? { tailReport: tail.report } : {}),
     tailEdited,
+    prelude,
+    prefixThinking,
+    prefixProvider,
+    prefixModel,
+    continuePrompt: continuePromptFor({ provider, model, thinking, prefixProvider, prefixModel, prefixThinking }),
   };
 }

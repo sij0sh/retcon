@@ -1,5 +1,5 @@
 // Public library surface.
-export { compileSession, type CompileRequest, type CompileResult, type CompileTarget } from "./session.ts";
+export { compileSession, CONTINUE_PROMPT, continuePromptFor, type CompileRequest, type CompileResult, type CompileTarget } from "./session.ts";
 export { compileCheckpoint } from "./compile.ts";
 export { DEFAULT_MODEL, DEFAULT_PROVIDER, DEFAULT_THINKING } from "./defaults.ts";
 export {
@@ -17,10 +17,14 @@ export {
   gitState,
   renderExecuteContract,
   renderProse,
+  renderRecallPacket,
   renderTurn1,
+  turn1For,
   type Call,
   type CompileStepsOptions,
   type GitState,
+  type PreludeMode,
+  type RecallPacket,
   type Step,
   type TurnPlan,
 } from "./ir.ts";

@@ -62,8 +62,11 @@ export async function executeSteps(
     }
     const calls: ExecutedCall[] = [];
     const planned = (step.calls ?? []).map((c) => ({ ...c, id: newId() }));
-    for (const c of planned) {
-      const result = await runner.execute(c, c.id);
+    for (const { recorded, ...c } of planned as (Call & { id: string; recorded?: { content: string; isError?: boolean } })[]) {
+      // Recorded calls (recall prelude) replay a fixed result and never touch the workspace.
+      const result: ToolOutcome = recorded
+        ? { content: [{ type: "text", text: recorded.content }], isError: Boolean(recorded.isError) }
+        : await runner.execute(c as Call, c.id);
       if (result.isError && !step.expectError) {
         throw new Error(`compile tool failed (${c.tool}): ${result.content[0]?.text ?? ""}`);
       }
