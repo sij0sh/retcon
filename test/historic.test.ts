@@ -75,27 +75,37 @@ function slice(over: Partial<HistoricSlice> = {}): HistoricSlice {
   return { ...load("valid-full.json").slices[0], ...over };
 }
 
-test("historic: golden fixtures — valid-* pass, invalid-* fail (v1 fields rejected)", () => {
+test("historic: golden fixtures — valid-* pass, invalid-* fail", () => {
   const files = readdirSync(FIXTURES);
   assert.ok(files.some((f) => f.startsWith("valid-")) && files.some((f) => f.startsWith("invalid-")));
   for (const f of files) {
     if (f.startsWith("valid-")) assert.doesNotThrow(() => validateHistoricSliceSet(load(f)), f);
     else assert.throws(() => validateHistoricSliceSet(load(f)), /Invalid HistoricSliceSet/, f);
   }
-  assert.throws(() => validateHistoricSliceSet(load("invalid-v1-field.json")), /cut_reason: unknown field/);
+  assert.throws(() => validateHistoricSliceSet(load("invalid-unknown-field.json")), /unknown_field: unknown field/);
+  assert.throws(() => validateHistoricSliceSet({ ...load("valid-minimal.json"), schema_version: 2 }), /schema_version: unknown field/);
 });
 
 test("historic: validator accepts exactly the schema's fields", () => {
-  const schema = JSON.parse(readFileSync(join(SCHEMAS, "historic-slice-set.v2.json"), "utf8"));
+  const schema = JSON.parse(readFileSync(join(SCHEMAS, "historic-slice-set.json"), "utf8"));
   const full = load("valid-full.json");
   const def = schema.$defs.slice;
+  assert.deepEqual(Object.keys(schema.properties).sort(), Object.keys(full).sort());
   assert.deepEqual(Object.keys(def.properties).sort(), Object.keys(full.slices[0]).sort());
   assert.deepEqual(Object.keys(schema.properties.query.properties).sort(), Object.keys(full.query).sort());
+  assert.deepEqual(Object.keys(schema.properties.gate.properties).sort(), Object.keys(full.gate).sort());
   assert.deepEqual(Object.keys(def.properties.as_of.properties).sort(), Object.keys(full.slices[0].as_of).sort());
+  assert.deepEqual(Object.keys(def.properties.relevance.properties).sort(), Object.keys(full.slices[0].relevance).sort());
+  assert.deepEqual(Object.keys(def.properties.passages.items.properties).sort(), Object.keys(full.slices[0].passages[0]).sort());
   for (const k of def.required) {
     const s = structuredClone(full);
     delete s.slices[0][k];
     assert.throws(() => validateHistoricSliceSet(s), new RegExp(`${k}: required`), k);
+  }
+  for (const k of schema.properties.gate.required) {
+    const s = structuredClone(full);
+    delete s.gate[k];
+    assert.throws(() => validateHistoricSliceSet(s), new RegExp(`gate\\.${k}: required`), k);
   }
   assert.deepEqual(def.properties.end_kind.enum, ["compaction", "clean_stop", "tool_turn_end", "aborted"]);
 });
@@ -188,10 +198,27 @@ test("historic: synthetic compile — frozen reads, card skeleton, Pi span, unsn
   assert.ok(snap.jsonl!.includes("AT_X"));
   assert.equal(snap.warnings.length, 0);
 
+  // Non-Pi harness with passages fallback (no --cards): renders passages without missing-conversation warning.
+  const passRes = await compileHistoricSlice({
+    cwd: dir,
+    slice: slice({
+      harness: "claude-code",
+      native_branch_eligible: false,
+      card: undefined,
+      as_of: { ...asOf, dirty_paths: [] },
+    }),
+    goal: "widget deadlock",
+    target: { harness: "messages" },
+    format: "jsonl",
+  });
+  const passMsgs = passRes.jsonl!.trim().split("\n").map((l) => JSON.parse(l));
+  assert.match(passMsgs[0].content, /Recorded session \(relevant excerpts\):\n\[intent\] USER: fix the widget deadlock/);
+  assert.equal(passRes.warnings.length, 0);
+
   // Pi slice over the token cap: synthetic prefix + recorded span spliced after it.
   const pi = await compileHistoricSlice({
     cwd: dir,
-    slice: slice({ recording_file: piSession(), end_entry_id: "a2", native_branch_eligible: false, card: undefined, as_of: { ...asOf, dirty_paths: [] } }),
+    slice: slice({ recording_file: piSession(), end_entry_id: "a2", native_branch_eligible: false, card: undefined, passages: undefined, as_of: { ...asOf, dirty_paths: [] } }),
     target: { harness: "messages" },
     format: "jsonl",
   });

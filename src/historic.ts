@@ -1,4 +1,4 @@
-// Historic interrogation: `remember slices` HistoricSliceSet v2 → a frozen session as of a slice's end,
+// Historic interrogation: `remember slices` HistoricSliceSet → a frozen session as of a slice's end,
 // for one-shot Q&A (mount `tools: []`). Never reads the live worktree or runs live commands.
 //  - native (Pi, native_branch_eligible): Pi's own model context at `end_entry_id` (compaction-aware).
 //  - synthetic: Turn 1 framing (+ card skeleton), `files_at_x` read via git/snapshots as of `as_of.sha`,
@@ -19,11 +19,32 @@ import { approxTokens, type Msg } from "./prune.ts";
 import type { CompileTarget } from "./session.ts";
 import { pairIntegrity, prepareTail, rebaseMessages, type TailReport } from "./splice.ts";
 
-// ---------------------------------------------------------------- contract (schemas/historic-slice-set.v2.json)
+// ---------------------------------------------------------------- contract (schemas/historic-slice-set.json)
 
 export type SliceStartKind = "root" | "compaction";
 export type SliceEndKind = "compaction" | "clean_stop" | "tool_turn_end" | "aborted";
 export type AsOfBasis = "witnessed_commit" | "timestamp_inferred" | "unavailable";
+export type GateMode = "rerank" | "rerank-all" | "dense-z" | "lexical" | "none";
+export type MlBackend = "subprocess" | "inprocess" | "unavailable";
+
+export interface HistoricGate {
+  mode: GateMode;
+  threshold?: number | null;
+  passages_per_slice?: number;
+  probed: number;
+  pairs_scored: number;
+  admitted: number;
+  stopped_early: boolean;
+  ml_backend: MlBackend;
+  ml_reason?: string | null;
+}
+
+export interface HistoricPassage {
+  passage_idx: number;
+  source_kind: string;
+  text: string;
+  score?: number;
+}
 
 export interface HistoricSlice {
   slice_id: string;
@@ -58,6 +79,8 @@ export interface HistoricSlice {
   relevance: {
     score: number;
     rank: number;
+    stage1_rank: number;
+    gate_score?: number;
     channels: Record<string, number>;
     ranks: Record<string, number>;
     evidence: string[];
@@ -67,10 +90,10 @@ export interface HistoricSlice {
     priors: Record<string, number>;
     skeleton: string;
   };
+  passages?: HistoricPassage[];
 }
 
 export interface HistoricSliceSet {
-  schema_version: 2;
   query: {
     goal: string | null;
     paths: string[];
@@ -79,6 +102,7 @@ export interface HistoricSliceSet {
     symbol_shas?: string[];
     errors?: string[];
   };
+  gate: HistoricGate;
   slices: HistoricSlice[];
   /** Funnel/scan stats; `none_found: true` when nothing matched (slices is then empty). */
   coverage: Record<string, unknown> & { none_found?: boolean };
@@ -95,8 +119,10 @@ const SLICE_KEYS = [
 const START_KINDS: SliceStartKind[] = ["root", "compaction"];
 const END_KINDS: SliceEndKind[] = ["compaction", "clean_stop", "tool_turn_end", "aborted"];
 const BASES: AsOfBasis[] = ["witnessed_commit", "timestamp_inferred", "unavailable"];
+const GATE_MODES: GateMode[] = ["rerank", "rerank-all", "dense-z", "lexical", "none"];
+const ML_BACKENDS: MlBackend[] = ["subprocess", "inprocess", "unavailable"];
 
-/** Zero-dep runtime guard matching schemas/historic-slice-set.v2.json (unknown fields rejected). */
+/** Zero-dep runtime guard matching schemas/historic-slice-set.json (unknown fields rejected). */
 export function validateHistoricSliceSet(raw: unknown): HistoricSliceSet {
   const errs: string[] = [];
   const obj = (v: unknown, at: string, allowed: string[], required: string[]): Obj | undefined => {
@@ -122,20 +148,38 @@ export function validateHistoricSliceSet(raw: unknown): HistoricSliceSet {
     if (typeof v !== "boolean") errs.push(`${at}: expected boolean`);
   };
 
-  const set = obj(raw, "HistoricSliceSet", ["schema_version", "query", "slices", "coverage"], ["schema_version", "query", "slices", "coverage"]);
+  const set = obj(raw, "HistoricSliceSet", ["query", "gate", "slices", "coverage"], ["query", "gate", "slices", "coverage"]);
   if (!set) throw new Error(`Invalid HistoricSliceSet: ${errs.join("; ")}`);
-  if (set.schema_version !== 2) errs.push(`schema_version: expected 2, got ${JSON.stringify(set.schema_version)}`);
   const q = obj(set.query, "query", ["goal", "paths", "historical_aliases", "symbols", "symbol_shas", "errors"], ["goal", "paths", "historical_aliases"]);
   if (q) {
     if (q.goal !== null && typeof q.goal !== "string") errs.push("query.goal: expected string or null");
     for (const k of ["paths", "historical_aliases", "symbols", "symbol_shas", "errors"]) strs(q[k], `query.${k}`);
+  }
+  const g = obj(
+    set.gate,
+    "gate",
+    ["mode", "threshold", "passages_per_slice", "probed", "pairs_scored", "admitted", "stopped_early", "ml_backend", "ml_reason"],
+    ["mode", "probed", "pairs_scored", "admitted", "stopped_early", "ml_backend"],
+  );
+  if (g) {
+    oneOf(g.mode, "gate.mode", GATE_MODES);
+    if (g.threshold !== undefined && g.threshold !== null && typeof g.threshold !== "number") {
+      errs.push("gate.threshold: expected number or null");
+    }
+    if (g.passages_per_slice !== undefined) int(g.passages_per_slice, "gate.passages_per_slice", 0);
+    for (const k of ["probed", "pairs_scored", "admitted"]) int(g[k], `gate.${k}`, 0);
+    bool(g.stopped_early, "gate.stopped_early");
+    oneOf(g.ml_backend, "gate.ml_backend", ML_BACKENDS);
+    if (g.ml_reason !== undefined && g.ml_reason !== null && typeof g.ml_reason !== "string") {
+      errs.push("gate.ml_reason: expected string or null");
+    }
   }
   if (set.coverage !== undefined && !isObj(set.coverage)) errs.push("coverage: expected object");
   if (!Array.isArray(set.slices)) errs.push("slices: expected array");
   else
     set.slices.forEach((s, i) => {
       const at = `slices[${i}]`;
-      const sl = obj(s, at, [...SLICE_KEYS, "file_snapshots", "card"], SLICE_KEYS);
+      const sl = obj(s, at, [...SLICE_KEYS, "file_snapshots", "card", "passages"], SLICE_KEYS);
       if (!sl) return;
       if (typeof sl.slice_id !== "string" || !/^slice:[0-9a-f]{12}$/.test(sl.slice_id)) errs.push(`${at}.slice_id: expected slice:<12 hex>`);
       for (const k of ["recording_file", "leaf_entry_id", "start_entry_id", "end_entry_id"]) str(sl[k], `${at}.${k}`);
@@ -161,10 +205,17 @@ export function validateHistoricSliceSet(raw: unknown): HistoricSliceSet {
       if (sl.file_snapshots !== undefined && (!isObj(sl.file_snapshots) || Object.values(sl.file_snapshots).some((x) => typeof x !== "string"))) {
         errs.push(`${at}.file_snapshots: expected Record<string, string>`);
       }
-      const r = obj(sl.relevance, `${at}.relevance`, ["score", "rank", "channels", "ranks", "evidence"], ["score", "rank", "channels", "ranks", "evidence"]);
+      const r = obj(
+        sl.relevance,
+        `${at}.relevance`,
+        ["score", "rank", "stage1_rank", "gate_score", "channels", "ranks", "evidence"],
+        ["score", "rank", "stage1_rank", "channels", "ranks", "evidence"],
+      );
       if (r) {
         if (typeof r.score !== "number") errs.push(`${at}.relevance.score: expected number`);
         int(r.rank, `${at}.relevance.rank`, 1);
+        int(r.stage1_rank, `${at}.relevance.stage1_rank`, 1);
+        if (r.gate_score !== undefined && typeof r.gate_score !== "number") errs.push(`${at}.relevance.gate_score: expected number`);
         if (!isObj(r.channels)) errs.push(`${at}.relevance.channels: expected object`);
         if (!isObj(r.ranks)) errs.push(`${at}.relevance.ranks: expected object`);
         strs(r.evidence, `${at}.relevance.evidence`);
@@ -177,6 +228,18 @@ export function validateHistoricSliceSet(raw: unknown): HistoricSliceSet {
           if (!isObj(c.priors)) errs.push(`${at}.card.priors: expected object`);
           if (typeof c.skeleton !== "string") errs.push(`${at}.card.skeleton: expected string`);
         }
+      }
+      if (sl.passages !== undefined) {
+        if (!Array.isArray(sl.passages)) errs.push(`${at}.passages: expected array`);
+        else sl.passages.forEach((p, j) => {
+          const ps = obj(p, `${at}.passages[${j}]`, ["passage_idx", "source_kind", "text", "score"], ["passage_idx", "source_kind", "text"]);
+          if (ps) {
+            int(ps.passage_idx, `${at}.passages[${j}].passage_idx`, 0);
+            if (typeof ps.source_kind !== "string") errs.push(`${at}.passages[${j}].source_kind: expected string`);
+            if (typeof ps.text !== "string") errs.push(`${at}.passages[${j}].text: expected string`);
+            if (ps.score !== undefined && typeof ps.score !== "number") errs.push(`${at}.passages[${j}].score: expected number`);
+          }
+        });
       }
     });
   if (errs.length) throw new Error(`Invalid HistoricSliceSet: ${errs.join("; ")}`);
@@ -291,6 +354,11 @@ function turn1(slice: HistoricSlice, goal: string, reads: boolean): string {
   if (slice.first_request) head.push(`Original request: ${slice.first_request}`);
   const parts = [head.join("\n")];
   if (slice.card?.skeleton) parts.push(`Recorded session (condensed transcript):\n${slice.card.skeleton}`);
+  else if (slice.passages?.length) {
+    parts.push(
+      `Recorded session (relevant excerpts):\n${slice.passages.map((p) => `[${p.source_kind}] ${p.text}`).join("\n\n")}`,
+    );
+  }
   if (reads) parts.push(`Read the repository as of ${slice.as_of.sha ? `commit ${short(slice.as_of.sha)}` : "that point"}.`);
   return parts.join("\n\n");
 }
@@ -411,7 +479,7 @@ export async function compileHistoricSlice(req: HistoricCompileRequest): Promise
     const executed = await executeSteps(await runHook(req.plugins, "steps", steps, ctx), gitSnapshotRunner(frozen));
     const prefix = dialect.shape(executed, { provider, model, thinking, api, startMs });
     span = rebaseMessages(span, prefix.at(-1)?.timestamp ?? startMs);
-    if (!span.length && !slice.card) {
+    if (!span.length && !slice.card && !slice.passages?.length) {
       warnings.push("no recorded conversation in the slice (non-Pi harness, no --cards): rationale is not evidenced; rerun `remember slices --cards`");
     }
     messages = [...prefix, ...span];
@@ -459,6 +527,7 @@ export async function compileHistoricSlice(req: HistoricCompileRequest): Promise
 
 export interface HistoricSetResult {
   query: HistoricSliceSet["query"];
+  gate: HistoricSliceSet["gate"];
   /** remember found nothing relevant (`coverage.none_found` or no slices): no sessions compiled. */
   noneFound: boolean;
   /** Oldest → newest by end_timestamp, for a chronological reduce. */
@@ -480,5 +549,5 @@ export async function compileHistoricSliceSet(
       outDir: opts.outDir ? join(opts.outDir, slice.slice_id.replace(":", "_")) : undefined,
     }));
   }
-  return { query: set.query, noneFound, results };
+  return { query: set.query, gate: set.gate, noneFound, results };
 }

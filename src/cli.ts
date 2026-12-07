@@ -24,7 +24,7 @@ const USAGE = `Usage:
                  [--max-single-file-bytes <n>]
                  [--harness pi|messages] [--dialect deepseek|signed|instruct] [--provider <p>] [--model <m>] [--out-dir <dir>] [--stdout | --json]
                  [--prelude none|recall] [--prefix-thinking off|low|high|max] [--prefix-provider <p>] [--prefix-model <m>]
-  retcon historic --cwd <dir> [--slices <file> | stdin HistoricSliceSet v2] [--slice-id slice:<hex>] [--mode auto|native|synthetic]
+  retcon historic --cwd <dir> [--slices <file> | stdin HistoricSliceSet] [--slice-id slice:<hex>] [--mode auto|native|synthetic]
                  [--max-tokens <n>] [--question <text>] [--harness pi|messages] [--dialect ...] [--provider <p>] [--model <m>] [--thinking ...]
                  [--out-dir <dir>] [--stdout]
   retcon prune <session.jsonl> --cwd <dir> [--out-dir <dir>] [--refresh] [--keep-paths a,b] [--json]
@@ -171,7 +171,7 @@ async function main() {
     const results = batch.results.map((r) => ({ ...r, ...(question ? { prompt: historicPrompt(bySlice.get(r.sliceId)!, question) } : {}) }));
     // --stdout: one JSON line per slice ({sliceId, ..., jsonl}) so a fan-out runner can stream them.
     if (stdout) for (const r of results) process.stdout.write(JSON.stringify(r) + "\n");
-    else console.log(JSON.stringify({ query: batch.query, noneFound: batch.noneFound, results }, null, 2));
+    else console.log(JSON.stringify({ query: batch.query, gate: batch.gate, noneFound: batch.noneFound, results }, null, 2));
     return;
   }
 

@@ -1,20 +1,17 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "historic-slice-set.v2.json",
-  "title": "HistoricSliceSet v2 (remember slices)",
-  "description": "Compaction-bounded session slices ranked for a query. A slice spans start_entry_id..end_entry_id on the chain of leaf_entry_id.",
+  "$id": "historic-slice-set.json",
+  "title": "HistoricSliceSet (remember slices)",
+  "description": "Compaction-bounded session slices ranked by hybrid passage retrieval and adaptive floating-depth gating.",
   "type": "object",
   "required": [
-    "schema_version",
     "query",
+    "gate",
     "slices",
     "coverage"
   ],
   "additionalProperties": false,
   "properties": {
-    "schema_version": {
-      "const": 2
-    },
     "query": {
       "type": "object",
       "required": [
@@ -56,6 +53,61 @@
           "items": {
             "type": "string"
           }
+        }
+      }
+    },
+    "gate": {
+      "type": "object",
+      "required": [
+        "mode",
+        "probed",
+        "pairs_scored",
+        "admitted",
+        "stopped_early",
+        "ml_backend"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "mode": {
+          "enum": [
+            "rerank",
+            "rerank-all",
+            "dense-z",
+            "lexical",
+            "none"
+          ]
+        },
+        "threshold": {
+          "description": "number or null"
+        },
+        "passages_per_slice": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "probed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "pairs_scored": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "admitted": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "stopped_early": {
+          "type": "boolean"
+        },
+        "ml_backend": {
+          "enum": [
+            "subprocess",
+            "inprocess",
+            "unavailable"
+          ]
+        },
+        "ml_reason": {
+          "description": "string or null"
         }
       }
     },
@@ -217,6 +269,7 @@
           "required": [
             "score",
             "rank",
+            "stage1_rank",
             "channels",
             "ranks",
             "evidence"
@@ -228,6 +281,13 @@
             "rank": {
               "type": "integer",
               "minimum": 1
+            },
+            "stage1_rank": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "gate_score": {
+              "type": "number"
             },
             "channels": {
               "type": "object",
@@ -279,6 +339,33 @@
             },
             "skeleton": {
               "type": "string"
+            }
+          }
+        },
+        "passages": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "passage_idx",
+              "source_kind",
+              "text"
+            ],
+            "properties": {
+              "passage_idx": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "source_kind": {
+                "type": "string"
+              },
+              "text": {
+                "type": "string"
+              },
+              "score": {
+                "type": "number"
+              }
             }
           }
         }

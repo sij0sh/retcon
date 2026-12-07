@@ -1,22 +1,19 @@
 {
-  "schema_version": 2,
   "query": {
     "goal": "widget deadlock",
-    "paths": [
-      "app.py"
-    ],
-    "historical_aliases": [
-      "src/app.py"
-    ],
-    "symbols": [
-      "run"
-    ],
-    "symbol_shas": [
-      "0123456789abcdef0123456789abcdef01234567"
-    ],
-    "errors": [
-      "DeadlockError"
-    ]
+    "paths": ["app.py"],
+    "historical_aliases": ["src/app.py"],
+    "symbols": ["run"],
+    "symbol_shas": ["0123456789abcdef0123456789abcdef01234567"],
+    "errors": ["DeadlockError"]
+  },
+  "gate": {
+    "mode": "lexical",
+    "probed": 3,
+    "pairs_scored": 0,
+    "admitted": 1,
+    "stopped_early": false,
+    "ml_backend": "unavailable"
   },
   "slices": [
     {
@@ -42,47 +39,20 @@
         "basis": "witnessed_commit",
         "object_resolved": true,
         "reachable_from_head": true,
-        "dirty_paths": [
-          "app.py"
-        ],
+        "dirty_paths": ["app.py"],
         "snapshot_missing": []
       },
-      "files_at_x": [
-        "app.py"
-      ],
-      "file_snapshots": {
-        "app.py": "def run():\n    return 2\n"
-      },
+      "files_at_x": ["app.py"],
+      "file_snapshots": { "app.py": "def run():\n    return 2\n" },
       "relevance": {
         "score": 0.03,
         "rank": 1,
-        "channels": {
-          "structural": 4.0,
-          "fts": 2.1
-        },
-        "ranks": {
-          "structural": 1,
-          "fts": 1
-        },
-        "evidence": [
-          "edited app.py"
-        ]
-      },
-      "card": {
-        "fields": {
-          "code": "[edit app.py]",
-          "intent": "fix the widget deadlock",
-          "rationale": "init lock blocks run()"
-        },
-        "priors": {
-          "commits": 1
-        },
-        "skeleton": "USER: fix the widget deadlock\n[edit app.py] return 2"
+        "stage1_rank": 1,
+        "channels": { "structural": 4.0, "lexical": 2.1 },
+        "ranks": { "structural": 1, "lexical": 1 },
+        "evidence": ["edited app.py"]
       }
     }
   ],
-  "coverage": {
-    "none_found": false,
-    "slices": 3
-  }
+  "coverage": { "none_found": false, "slices": 3 }
 }

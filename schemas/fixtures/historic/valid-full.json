@@ -1,5 +1,4 @@
 {
-  "schema_version": 2,
   "query": {
     "goal": "widget deadlock",
     "paths": ["app.py"],
@@ -7,6 +6,17 @@
     "symbols": ["run"],
     "symbol_shas": ["0123456789abcdef0123456789abcdef01234567"],
     "errors": ["DeadlockError"]
+  },
+  "gate": {
+    "mode": "rerank",
+    "threshold": 0.5,
+    "passages_per_slice": 3,
+    "probed": 5,
+    "pairs_scored": 10,
+    "admitted": 1,
+    "stopped_early": false,
+    "ml_backend": "subprocess",
+    "ml_reason": null
   },
   "slices": [
     {
@@ -40,15 +50,25 @@
       "relevance": {
         "score": 0.03,
         "rank": 1,
-        "channels": { "structural": 4.0, "fts": 2.1 },
-        "ranks": { "structural": 1, "fts": 1 },
+        "stage1_rank": 1,
+        "gate_score": 0.91,
+        "channels": { "structural": 4.0, "lexical": 2.1, "dense": 0.82 },
+        "ranks": { "structural": 1, "lexical": 1, "dense": 1 },
         "evidence": ["edited app.py"]
       },
       "card": {
         "fields": { "code": "[edit app.py]", "intent": "fix the widget deadlock", "rationale": "init lock blocks run()" },
         "priors": { "commits": 1 },
         "skeleton": "USER: fix the widget deadlock\n[edit app.py] return 2"
-      }
+      },
+      "passages": [
+        {
+          "passage_idx": 0,
+          "source_kind": "intent",
+          "text": "USER: fix the widget deadlock",
+          "score": 0.032
+        }
+      ]
     }
   ],
   "coverage": { "none_found": false, "slices": 3 }
