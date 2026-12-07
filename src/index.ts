@@ -124,3 +124,17 @@ export {
   type SliceEndKind,
   type SliceStartKind,
 } from "./historic.ts";
+export {
+  activeBranch,
+  listSessionSlices,
+  loadPiBranch,
+  loadPiLineage,
+  parsePiSession,
+  slicesOfBranch,
+  stripAbortedTail,
+  toolCallPaths,
+  type PiBranch,
+  type PiEntry,
+  type PiSessionFs,
+  type PiSlice,
+} from "./pi-session.ts";
