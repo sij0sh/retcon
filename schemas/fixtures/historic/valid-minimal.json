@@ -1,0 +1,6 @@
+{
+  "schema_version": 2,
+  "query": { "goal": null, "paths": [], "historical_aliases": [] },
+  "slices": [],
+  "coverage": { "none_found": true }
+}

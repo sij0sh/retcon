@@ -74,10 +74,15 @@ export interface TailReport {
   trimmed: number;
 }
 
+/** true | "live": superseded reads + errored retries. "historic": superseded reads only (failed attempts are rationale evidence). */
+export type TailPruneMode = boolean | "live" | "historic";
+
 export interface PrepareTailOptions {
   dialect: DialectKind;
-  /** Drop superseded reads + errored retries inside the tail (never edit/write pairs). Default true. */
-  prune?: boolean;
+  /** Pair-level pruning inside the tail (never edit/write pairs). Default true ("live"). */
+  prune?: TailPruneMode;
+  /** Text of the synthetic closing turn appended after a complete trailing toolResult (default "Continuing."). */
+  closingText?: string;
   /** Upper bound on tail tokens; drops oldest complete rounds from the front while keeping at least the final round. */
   maxTailTokens?: number;
 }
@@ -103,8 +108,9 @@ export function prepareTail(raw: Msg[], o: PrepareTailOptions): { messages: Msg[
   msgs = msgs.filter((m) => !(m.role === "toolResult" && orphans.has(m.toolCallId)));
   if (integ.danglingCalls.length) msgs = dropPairs(msgs, new Set(integ.danglingCalls));
 
-  if (o.prune ?? true) {
-    const drop = new Set([...supersededIds(msgs), ...errorRetryIds(msgs)]);
+  const prune = o.prune ?? true;
+  if (prune) {
+    const drop = new Set([...supersededIds(msgs), ...(prune === "historic" ? [] : errorRetryIds(msgs))]);
     report.pruned = drop.size;
     if (drop.size) msgs = dropPairs(msgs, drop);
   }
@@ -153,7 +159,7 @@ export function prepareTail(raw: Msg[], o: PrepareTailOptions): { messages: Msg[
         ...msgs,
         {
           role: "assistant",
-          content: [{ type: "text", text: "Continuing." }],
+          content: [{ type: "text", text: o.closingText ?? "Continuing." }],
           stopReason: "stop",
           timestamp: typeof last.timestamp === "number" ? last.timestamp + 1 : Date.now(),
         },

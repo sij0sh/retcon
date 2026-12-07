@@ -1,6 +1,6 @@
 {
   "name": "retcon",
-  "version": "0.1.20",
+  "version": "0.1.21",
   "private": true,
   "type": "module",
   "description": "Deterministic synthetic memory compiler for coding agent sessions.",
@@ -24,7 +24,8 @@
       "import": "./dist/manifest.js"
     },
     "./schema": "./schemas/curated-checkpoint.v2.json",
-    "./package.json": "./package.json"
+    "./package.json": "./package.json",
+    "./historic-schema": "./schemas/historic-slice-set.v2.json"
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",
@@ -39,7 +40,8 @@
   },
   "files": [
     "dist/",
-    "schemas/curated-checkpoint.v2.json"
+    "schemas/curated-checkpoint.v2.json",
+    "schemas/historic-slice-set.v2.json"
   ],
   "devDependencies": {
     "@types/node": "^22.19.0",

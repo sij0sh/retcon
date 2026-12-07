@@ -1,0 +1,89 @@
+{
+  "schema_version": 2,
+  "query": {
+    "goal": "widget deadlock",
+    "paths": [
+      "app.py"
+    ],
+    "historical_aliases": [
+      "src/app.py"
+    ],
+    "symbols": [
+      "run"
+    ],
+    "symbol_shas": [
+      "0123456789abcdef0123456789abcdef01234567"
+    ],
+    "errors": [
+      "DeadlockError"
+    ]
+  },
+  "slices": [
+    {
+      "slice_id": "slice:0123456789ab",
+      "recording_file": "/sessions/s1.jsonl",
+      "harness": "pi",
+      "session": "s1",
+      "independent_session": "s1",
+      "leaf_entry_id": "e9",
+      "index": 1,
+      "start_entry_id": "c1",
+      "end_entry_id": "e9",
+      "start_kind": "compaction",
+      "end_kind": "clean_stop",
+      "closed": true,
+      "start_timestamp": "2026-11-20T10:00:00Z",
+      "end_timestamp": "2026-11-20T11:00:00Z",
+      "est_tokens": 1200,
+      "native_branch_eligible": true,
+      "first_request": "fix the widget deadlock",
+      "as_of": {
+        "sha": "0123456789abcdef0123456789abcdef01234567",
+        "basis": "witnessed_commit",
+        "object_resolved": true,
+        "reachable_from_head": true,
+        "dirty_paths": [
+          "app.py"
+        ],
+        "snapshot_missing": []
+      },
+      "files_at_x": [
+        "app.py"
+      ],
+      "file_snapshots": {
+        "app.py": "def run():\n    return 2\n"
+      },
+      "relevance": {
+        "score": 0.03,
+        "rank": 1,
+        "channels": {
+          "structural": 4.0,
+          "fts": 2.1
+        },
+        "ranks": {
+          "structural": 1,
+          "fts": 1
+        },
+        "evidence": [
+          "edited app.py"
+        ]
+      },
+      "card": {
+        "fields": {
+          "code": "[edit app.py]",
+          "intent": "fix the widget deadlock",
+          "rationale": "init lock blocks run()"
+        },
+        "priors": {
+          "commits": 1
+        },
+        "skeleton": "USER: fix the widget deadlock\n[edit app.py] return 2"
+      },
+      "cut_reason": "arc_end"
+    }
+  ],
+  "coverage": {
+    "none_found": false,
+    "slices": 3
+  }
+}
