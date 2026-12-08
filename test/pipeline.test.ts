@@ -272,6 +272,16 @@ test("selectFiles: a monolith first in line is downgraded to a header read; all 
   assert.ok(r.bytes < 48_000);
 });
 
+test("selectFiles: binary artifacts (by extension or NUL probe) are omitted, text files load", async () => {
+  const { selectFiles } = await import("../src/manifest.ts");
+  const dir = monolithRepo();
+  writeFileSync(join(dir, "mesh.glb"), "glTF");
+  writeFileSync(join(dir, "blob.dat"), Buffer.from([0x41, 0x00, 0x42]));
+  const r = selectFiles(dir, ["mesh.glb", "blob.dat", "src/t0.ts"]);
+  assert.deepEqual(r.selected.map((f) => (typeof f === "string" ? f : f.path)), ["src/t0.ts"]);
+  assert.deepEqual(r.omitted.sort(), ["blob.dat", "mesh.glb"]);
+});
+
 test("selectFiles: explicit slices of one file each charge only their own bytes", async () => {
   const { selectFiles } = await import("../src/manifest.ts");
   const dir = monolithRepo();

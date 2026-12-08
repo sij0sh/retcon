@@ -3,6 +3,7 @@ import { cpSync, mkdtempSync, readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
+import { approxTokens } from "../src/prune.ts";
 import {
   compileSession,
   compileSteps,
@@ -213,10 +214,13 @@ test("splice: maxTailTokens drops oldest complete rounds while keeping final rou
 });
 
 test("splice: single-round overflow bridges to the fitting tail steps or drops to empty", () => {
-  const bridged = prepareTail(TAIL, { dialect: "plaintext_inject", maxTailTokens: 45 });
-  assert.equal(bridged.messages[0].content[0].text, "Continue.");
+  const bridged = prepareTail(TAIL, { dialect: "plaintext_inject", maxTailTokens: 80 });
+  const opening = bridged.messages[0].content[0].text as string;
+  assert.ok(opening.startsWith("make tax round half-even"), "opening human ask survives the cut");
+  assert.match(opening, /\[Earlier 3 step\(s\) in this round were trimmed/);
+  assert.ok(approxTokens(bridged.messages) <= 80, "bridge counted inside the budget");
   assert.equal(bridged.messages.at(-1)!.content.at(-1).text, "Done: tax rounds half-even.");
-  const empty = prepareTail(TAIL, { dialect: "plaintext_inject", maxTailTokens: 20 });
+  const empty = prepareTail(TAIL, { dialect: "plaintext_inject", maxTailTokens: 45 });
   assert.deepEqual(empty.messages, []);
 });
 

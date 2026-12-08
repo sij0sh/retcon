@@ -66,6 +66,31 @@ const isThinking = (c: Msg) => c.type === "thinking" || c.type === "redacted_thi
 const unsign = (c: Msg) =>
   Object.fromEntries(Object.entries(c).filter(([k]) => !/signature/i.test(k))) as Msg;
 
+const MAX_BRIDGE_USER_CHARS = 800;
+const TRIM_NOTE_RE = /\n*\[Earlier \d+ step\(s\) in this round were trimmed[^\]]*\]$/;
+
+function userText(m: Msg): string {
+  if (typeof m?.content === "string") return m.content.trim();
+  if (!Array.isArray(m?.content)) return "";
+  return m.content
+    .filter((c: Msg) => c?.type === "text" && typeof c.text === "string")
+    .map((c: Msg) => c.text as string)
+    .join("\n")
+    .trim();
+}
+
+/** Bounded copy of the round's opening user ask plus a trim note: keeps human intent through mid-round cuts. */
+function bridgeUser(opening: Msg, dropped: number, firstTs: unknown): Msg {
+  const raw = userText(opening).replace(TRIM_NOTE_RE, "").trim();
+  const clipped = raw.length > MAX_BRIDGE_USER_CHARS ? `${raw.slice(0, MAX_BRIDGE_USER_CHARS - 1).trimEnd()}…` : raw;
+  const note = `[Earlier ${dropped} step(s) in this round were trimmed; continuing from recent actions.]`;
+  return {
+    role: "user",
+    content: [{ type: "text", text: `${clipped || "Continue."}\n\n${note}` }],
+    timestamp: typeof firstTs === "number" ? firstTs - 1 : 0,
+  };
+}
+
 export interface TailReport {
   orphanedResults: number;
   danglingCalls: number;
@@ -195,7 +220,9 @@ export function prepareTail(raw: Msg[], o: PrepareTailOptions): { messages: Msg[
     if (r.length === 1 && approxTokens(r[0]) > o.maxTailTokens) {
       // Single-round overflow: slice the round (past its opening user turn) into
       // assistant-step groups (each assistant plus its following toolResults) and
-      // drop oldest steps until the tail fits, bridging with a fresh user turn.
+      // drop oldest steps until the tail fits, bridging with a bounded copy of the
+      // opening user ask (budgeted inside maxTailTokens).
+      const opening = r[0][0];
       const rest = r[0].slice(1);
       const steps: Msg[][] = [];
       for (const m of rest) {
@@ -203,21 +230,15 @@ export function prepareTail(raw: Msg[], o: PrepareTailOptions): { messages: Msg[
         else if (steps.length) steps.at(-1)!.push(m);
         else steps.push([m]);
       }
-      while (steps.length > 0 && approxTokens(steps.flat()) > o.maxTailTokens) steps.shift();
+      const total = steps.length;
+      const budget = o.maxTailTokens - approxTokens([bridgeUser(opening, total, 0)]);
+      while (steps.length > 0 && approxTokens(steps.flat()) > budget) steps.shift();
       const kept = steps.flat();
-      if (!kept.length || approxTokens(kept) > o.maxTailTokens) {
+      if (budget <= 0 || !kept.length || approxTokens(kept) > budget) {
         report.trimmed += before;
         return { messages: [], report };
       }
-      const firstTs = kept[0].timestamp;
-      msgs = [
-        {
-          role: "user",
-          content: [{ type: "text", text: "Continue." }],
-          timestamp: typeof firstTs === "number" ? firstTs - 1 : 0,
-        },
-        ...kept,
-      ];
+      msgs = [bridgeUser(opening, total - steps.length, kept[0].timestamp), ...kept];
     }
     report.trimmed += Math.max(0, before - msgs.length);
   }

@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { closeSync, existsSync, openSync, readFileSync, readSync, statSync } from "node:fs";
 import { join } from "node:path";
 
 export type ThinkingLevel = "off" | "low" | "high" | "max";
@@ -98,6 +98,26 @@ const THINKING: ThinkingLevel[] = ["off", "low", "high", "max"];
 const STYLES: PromptStyle[] = ["plain", "contract", "prose"];
 
 export const DEFAULT_MAX_READ_BYTES = 48_000;
+
+/** Non-text artifacts never worth a Turn-2 read slot. */
+const BINARY_EXT =
+  /\.(?:glb|gltf|png|jpe?g|webp|gif|bmp|ico|pdf|zip|gz|tar|bz2|xz|7z|wasm|bin|exe|dll|so|dylib|o|a|pyc|mp[34]|wav|ogg|mov|avi|ttf|otf|woff2?|sqlite3?|db)$/i;
+
+/** Extension check, then an 8 KB NUL-byte probe (mirrors executor historicText()). */
+export function isBinaryFile(full: string): boolean {
+  if (BINARY_EXT.test(full)) return true;
+  let fd: number | undefined;
+  try {
+    fd = openSync(full, "r");
+    const buf = Buffer.allocUnsafe(8192);
+    const n = readSync(fd, buf, 0, buf.length, 0);
+    return buf.subarray(0, n).includes(0);
+  } catch {
+    return true;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
 export const DEFAULT_MAX_SINGLE_FILE_BYTES = 16_000;
 /** Lines read from an oversized unsliced file. */
 export const HEADER_LINES = 100;
@@ -296,7 +316,7 @@ export function selectFiles(
     if (seen.has(key)) continue;
     seen.add(key);
     const full = join(cwd, path);
-    if (!existsSync(full) || !statSync(full).isFile()) {
+    if (!existsSync(full) || !statSync(full).isFile() || isBinaryFile(full)) {
       omit(path);
       continue;
     }
