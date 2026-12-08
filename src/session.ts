@@ -168,7 +168,12 @@ export async function compileSession(req: CompileRequest): Promise<CompileResult
 
   // 0. Tail: prepared first so the prefix can skip files the tail itself changes.
   const tail = req.tail?.length
-    ? prepareTail(req.tail, { dialect: prefixThinking === "off" ? "none" : dialect.kind, prune: req.tailPrune, maxTailTokens: req.maxTailTokens })
+    ? prepareTail(req.tail, {
+        dialect: prefixThinking === "off" ? "none" : dialect.kind,
+        prune: req.tailPrune,
+        maxTailTokens: req.maxTailTokens,
+        closingIdentity: { api: apiFor(provider, model), provider, model },
+      })
     : undefined;
   const tailEdited = tail ? editedPaths(tail.messages) : [];
   const planned = cp.files.filter((f) => !tailEdited.includes(filePath(f).replace(/^\.\//, "")));

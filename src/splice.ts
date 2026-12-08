@@ -85,6 +85,8 @@ export interface PrepareTailOptions {
   closingText?: string;
   /** Upper bound on tail tokens; drops oldest complete rounds from the front while keeping at least the final round. */
   maxTailTokens?: number;
+  /** Identity stamped on the synthetic closing turn; Pi requires api/provider/model/usage on every assistant message. */
+  closingIdentity?: { api: string; provider: string; model: string };
 }
 
 /**
@@ -160,6 +162,16 @@ export function prepareTail(raw: Msg[], o: PrepareTailOptions): { messages: Msg[
         {
           role: "assistant",
           content: [{ type: "text", text: o.closingText ?? "Continuing." }],
+          ...(o.closingIdentity ?? {}),
+          // Pi requires usage on every assistant message (footer totals, context estimate).
+          usage: {
+            input: 0,
+            output: 0,
+            cacheRead: 0,
+            cacheWrite: 0,
+            totalTokens: 0,
+            cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+          },
           stopReason: "stop",
           timestamp: typeof last.timestamp === "number" ? last.timestamp + 1 : Date.now(),
         },

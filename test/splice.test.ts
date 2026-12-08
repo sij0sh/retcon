@@ -22,6 +22,10 @@ import {
 const ROOT = resolve(import.meta.dirname, "..");
 const FIXTURE = join(ROOT, "test", "fixtures", "repo");
 const tmp = (p = "retcon-splice-") => mkdtempSync(join(tmpdir(), p));
+const USAGE = {
+  input: 100, output: 20, cacheRead: 0, cacheWrite: 0, totalTokens: 120,
+  cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+};
 
 const CP: CuratedCheckpoint = {
   schema_version: 2,
@@ -42,6 +46,7 @@ const call = (name: string, args: any, isError = false, think?: string): Msg[] =
         { type: "toolCall", id, name, arguments: args },
       ],
       stopReason: "toolUse",
+      usage: USAGE,
       timestamp: 1000 * n,
     },
     { role: "toolResult", toolCallId: id, toolName: name, content: [{ type: "text", text: "ok" }], isError, timestamp: 1000 * n + 1 },
@@ -52,6 +57,7 @@ const done = (text: string, think?: string): Msg => ({
   role: "assistant",
   content: [...(think ? [{ type: "thinking", thinking: think, thinkingSignature: "sig" }] : []), { type: "text", text }],
   stopReason: "stop",
+  usage: USAGE,
   timestamp: 99_000,
 });
 
@@ -98,6 +104,26 @@ test("splice: incomplete trailing round is trimmed to the last completed assista
   assert.equal(pairIntegrity(r.messages).danglingCalls.length, 0);
 });
 
+test("splice: synthetic closing turn is a Pi-valid assistant message", () => {
+  const raw = [...tailRounds(TAIL, 1), ...call("read", { path: "src/money.js" })];
+  const identity = { api: "openai-completions", provider: "commandcode", model: "deepseek/deepseek-v4.1-flash" };
+  const closing = prepareTail(raw, { dialect: "plaintext_inject", closingIdentity: identity }).messages.at(-1)!;
+  assert.equal(closing.content.at(-1).text, "Continuing.");
+  assert.equal(closing.api, identity.api);
+  assert.equal(closing.provider, identity.provider);
+  assert.equal(closing.model, identity.model);
+  assert.deepEqual(closing.usage, {
+    input: 0,
+    output: 0,
+    cacheRead: 0,
+    cacheWrite: 0,
+    totalTokens: 0,
+    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+  });
+  // Pi requires usage even when the caller does not supply an identity.
+  assert.ok(prepareTail(raw, { dialect: "none" }).messages.at(-1)!.usage);
+});
+
 test("splice: rebaseMessages is monotonic, after the prefix, never in the future", () => {
   const now = Date.now();
   const out = rebaseMessages(TAIL, now - 5000, now);
@@ -134,6 +160,28 @@ test("compileSession: tail spliced after prefix, tail-edited files not pre-read,
   assert.equal(msgs.at(-1).content.at(-1).text, "Done: tax rounds half-even.");
   for (let i = 1; i < msgs.length; i++) assert.ok(msgs[i].timestamp > msgs[i - 1].timestamp);
   assert.ok(readdirSync(join(outDir, "sessions", "fork")).length === 1);
+});
+
+test("compileSession: emitted fork carries usage on every assistant message", async () => {
+  const outDir = tmp();
+  const r = await compileSession({
+    cwd: FIXTURE,
+    checkpoint: CP,
+    outDir,
+    tail: [...tailRounds(TAIL, 1), ...call("read", { path: "src/money.js" })],
+  });
+  const msgs = readFileSync(r.fork!, "utf8").trim().split("\n")
+    .map((l) => JSON.parse(l))
+    .filter((l) => l.type === "message")
+    .map((l) => l.message);
+  const assistants = msgs.filter((m) => m.role === "assistant");
+  for (const m of assistants) assert.ok(m.usage, "every assistant message carries usage");
+  const closing = assistants.at(-1);
+  assert.equal(closing.content.at(-1).text, "Continuing.");
+  assert.equal(closing.api, "openai-completions");
+  assert.equal(closing.provider, "commandcode");
+  assert.equal(closing.model, "deepseek/deepseek-v4.1-flash");
+  assert.equal(closing.usage.totalTokens, 0);
 });
 
 test("splice: plaintext normalizes thinkingSignature and strips foreign redacted_thinking", () => {

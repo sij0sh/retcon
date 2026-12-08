@@ -445,6 +445,7 @@ export async function compileHistoricSlice(req: HistoricCompileRequest): Promise
   if (mode === "native") {
     const prepared = prepareTail(loadPiContextAt(slice.recording_file, slice.end_entry_id), {
       dialect: tailDialect, prune: "historic", maxTailTokens: req.maxTokens, closingText: closing,
+      closingIdentity: { api, provider, model },
     });
     tailReport = prepared.report;
     messages = prepared.messages;
@@ -464,6 +465,7 @@ export async function compileHistoricSlice(req: HistoricCompileRequest): Promise
     if (piFile) {
       const prepared = prepareTail(loadPiContextAt(slice.recording_file, slice.end_entry_id), {
         dialect: tailDialect, prune: "historic", maxTailTokens: req.maxTokens ?? DEFAULT_SPAN_TOKENS, closingText: closing,
+        closingIdentity: { api, provider, model },
       });
       tailReport = prepared.report;
       span = prepared.messages;
