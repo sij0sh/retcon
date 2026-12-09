@@ -1,5 +1,5 @@
 // Stage 4 — Harness emitter: canonical messages → native session format.
-import type { CanonicalMessage } from "../dialects/types.ts";
+import type { CanonicalMessage } from "../dialects/index.ts";
 import type { ThinkingLevel } from "../manifest.ts";
 
 export type Harness = "pi" | "messages";

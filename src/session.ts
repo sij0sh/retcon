@@ -5,8 +5,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DEFAULT_MODEL, DEFAULT_PROVIDER, DEFAULT_THINKING } from "./defaults.ts";
-import { apiFor, resolveDialect } from "./dialects/index.ts";
-import type { DialectKind } from "./dialects/types.ts";
+import { apiFor, resolveDialect, type DialectKind } from "./dialects/index.ts";
 import { resolveEmitter, type Harness } from "./emitters/index.ts";
 import { executeSteps, piRunner, type ExecutedTurn, type WorkspaceRunner } from "./executor.ts";
 import { compileSteps, gitState, renderRecallPacket, turn1For, type PreludeMode } from "./ir.ts";
@@ -133,11 +132,9 @@ function appendLedger(turns: ExecutedTurn[], baselineCmd: string | undefined, pa
   if (base) parts.push(`baseline ${base.result.isError ? "failed" : "ok"}`);
   const ledger = `Confirmed on disk this session: ${parts.join("; ")}. Packet items not re-checkable here: ${packetRows}.`;
   const out = [...turns];
-  for (let i = out.length - 1; i >= 0; i--) {
-    const t = out[i];
-    if ("user" in t) break;
-    out[i] = { ...t, say: t.say ? `${t.say}\n\n${ledger}` : ledger };
-    break;
+  const last = out.at(-1);
+  if (last && !("user" in last)) {
+    out[out.length - 1] = { ...last, say: last.say ? `${last.say}\n\n${ledger}` : ledger };
   }
   return out;
 }

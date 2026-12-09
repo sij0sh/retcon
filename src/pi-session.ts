@@ -2,7 +2,7 @@
 // Pure readers (fs injectable). Abandoned `/tree` branches never leak in: everything walks parentId
 // from the leaf back to the root.
 import { existsSync as fsExists, readFileSync as fsRead } from "node:fs";
-import type { SliceEndKind, SliceStartKind } from "./historic.ts";
+import type { SliceEndKind, SliceStartKind } from "./historic-contract.ts";
 import { approxTokens, type Msg } from "./prune.ts";
 
 export type PiEntry = Record<string, any> & { type: string; id: string; parentId?: string | null; timestamp?: string };

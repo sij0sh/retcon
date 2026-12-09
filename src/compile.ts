@@ -3,7 +3,7 @@ import type { CuratedCheckpoint, ThinkingLevel } from "./manifest.ts";
 import { compileSession } from "./session.ts";
 
 export { DEFAULT_MODEL, DEFAULT_PROVIDER, DEFAULT_THINKING } from "./defaults.ts";
-export { writeForkedSession } from "./emitters/pi.ts";
+export { writeForkedSession } from "./emitters/index.ts";
 export { compileSteps, gitState, renderExecuteContract, renderProse, renderTurn1, type Call, type Step } from "./ir.ts";
 
 export async function compileCheckpoint(opts: {

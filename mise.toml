@@ -1,2 +1,28 @@
+# Pin exact runtimes; never "latest". Commit mise.lock. Local overrides go in mise.local.toml.
 [tools]
 node = "24.22.3"
+gitleaks = "8.24.3"
+
+[settings]
+lockfile = true
+
+[tasks.setup]
+run = "mise install && npm ci"
+
+[tasks.arch]
+run = "npm run arch"
+
+[tasks.lint]
+run = "npm run lint && npm run typecheck && npm run knip"
+
+[tasks.test]
+run = "npm test && npm run test:dist"
+
+[tasks.secrets]
+run = "gitleaks detect --no-banner --redact"
+
+[tasks.guard]
+run = "npm run guard"
+
+[tasks.check]
+depends = ["arch", "lint", "test", "secrets"]

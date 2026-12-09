@@ -1,0 +1,128 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 388" width="100%" role="img" aria-labelledby="t d">
+<title id="t">Part 7: Splice tail</title>
+<desc id="d">7. Splice tail
+
+Source: src/splice.ts
+Touches: prepareTail, refreshTailReads, rebaseMessages
+
+What it does. Carries the last N real rounds of a parent session after the synthetic prefix.
+
+How it works.
+
+- Checks toolCall/toolResult pair integrity.
+- Prunes superseded reads and errored retries.
+- maxTailTokens drops oldest whole rounds.
+- Re-times messages onto one monotonic clock.
+
+Why it matters. Continuations keep recent real work without orphaned tool results that providers reject.</desc>
+<style>
+.canvas{fill:#f6f7f9;stroke:#e5e7eb}
+.card{fill:#ffffff;stroke:#e5e7eb}
+.inset{fill:#f0f2f6}
+.t,.th,.kicker,.label-accent,.num-t{font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif}
+.t{fill:#111827}
+.m{fill:#4b5563}
+.h1{letter-spacing:-0.02em}
+.b{font-weight:700;fill:#111827}
+.c,.mono{font-family:ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace}
+.c{font-size:0.92em;fill:#1d4ed8}
+.mid{text-anchor:middle}
+.up{letter-spacing:0.05em;font-weight:700}
+.kicker{font-weight:800;letter-spacing:0.08em;fill:#0f766e}
+.label-accent{font-weight:800;letter-spacing:0.08em;fill:#1d4ed8}
+.th{font-weight:700;letter-spacing:0.06em;fill:#4b5563}
+.rule{stroke:#e5e7eb;stroke-width:1}
+.dot{fill:#1d4ed8}
+.num{fill:#1d4ed8}
+.num-t{font-weight:800;fill:#ffffff}
+.pill-accent{fill:#eff6ff;stroke:#dbe7fe}
+.pill-teal{fill:#f0fdfa;stroke:#ccfbf1}
+.pill-amber{fill:#fffbeb;stroke:#fde68a}
+.pill-neutral{fill:#f0f2f6;stroke:#e5e7eb}
+.pt-accent{fill:#1d4ed8;font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif}
+.pt-teal{fill:#0f766e;font-family:ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace}
+.pt-amber{fill:#b45309;font-family:ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace}
+.pt-neutral{fill:#111827;font-family:ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace}
+.soft-accent{fill:#eff6ff;stroke:#dbe7fe}
+.soft-teal{fill:#f0fdfa;stroke:#ccfbf1}
+.bar-accent{fill:#1d4ed8}
+.bar-teal{fill:#0f766e}
+.chip{fill:#ffffff;stroke:#e5e7eb;stroke-width:1.5;animation:hi 5.6s ease infinite}
+.wire{stroke:#e5e7eb;stroke-width:2;stroke-linecap:round}
+.head{fill:none;stroke:#4b5563;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.signal{stroke:#1d4ed8;stroke-width:2.5;stroke-linecap:round;stroke-dasharray:10 60;opacity:0;animation:flow 5.6s linear infinite}
+@keyframes hi{0%,100.0%,100%{fill:#ffffff;stroke:#e5e7eb}15.0%,75.0%{fill:#eff6ff;stroke:#1d4ed8}}
+@keyframes flow{0%{stroke-dashoffset:10;opacity:1}50.0%{stroke-dashoffset:-60;opacity:1}50.1%,100%{opacity:0}}
+@media (prefers-color-scheme: dark){
+.canvas{fill:#0d1117;stroke:#30363d}
+.card{fill:#161b22;stroke:#30363d}
+.inset{fill:#1f2630}
+.t{fill:#e6edf3}
+.m{fill:#9ba5b1}
+.b{font-weight:700;fill:#e6edf3}
+.c{font-size:0.92em;fill:#6ea8fe}
+.kicker{font-weight:800;letter-spacing:0.08em;fill:#2dd4bf}
+.label-accent{font-weight:800;letter-spacing:0.08em;fill:#6ea8fe}
+.th{font-weight:700;letter-spacing:0.06em;fill:#9ba5b1}
+.rule{stroke:#30363d;stroke-width:1}
+.dot{fill:#6ea8fe}
+.num{fill:#6ea8fe}
+.num-t{font-weight:800;fill:#0d1117}
+.pill-accent{fill:#152238;stroke:#1f3a68}
+.pill-teal{fill:#0f2a28;stroke:#134e48}
+.pill-amber{fill:#2b2112;stroke:#5c4214}
+.pill-neutral{fill:#1f2630;stroke:#30363d}
+.pt-accent{fill:#6ea8fe;font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif}
+.pt-teal{fill:#2dd4bf;font-family:ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace}
+.pt-amber{fill:#f0b45a;font-family:ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace}
+.pt-neutral{fill:#e6edf3;font-family:ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace}
+.soft-accent{fill:#152238;stroke:#1f3a68}
+.soft-teal{fill:#0f2a28;stroke:#134e48}
+.bar-accent{fill:#6ea8fe}
+.bar-teal{fill:#2dd4bf}
+.chip{fill:#161b22;stroke:#30363d;stroke-width:1.5;animation:hi 5.6s ease infinite}
+.wire{stroke:#30363d;stroke-width:2;stroke-linecap:round}
+.head{fill:none;stroke:#9ba5b1;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.signal{stroke:#6ea8fe;stroke-width:2.5;stroke-linecap:round;stroke-dasharray:10 60;opacity:0;animation:flow 5.6s linear infinite}
+@keyframes hi{0%,100.0%,100%{fill:#161b22;stroke:#30363d}15.0%,75.0%{fill:#152238;stroke:#6ea8fe}}
+}
+@media (prefers-reduced-motion: reduce){.chip,.signal{animation:none}.signal{opacity:0}}
+</style>
+<rect x="0.5" y="0.5" width="879" height="386" rx="12" class="canvas"/>
+<rect x="20.0" y="20.0" width="840.0" height="347.5" rx="12" class="card"/>
+<circle cx="57.0" cy="57.0" r="15" class="num"/>
+<text x="57.0" y="61.5" class="num-t mid" font-size="13">7</text>
+<text x="82.0" y="64.2" class="t" font-size="18"><tspan class="b">Splice tail</tspan></text>
+<rect x="722.8" y="45.0" width="115.2" height="24.0" rx="12.0" class="pill-teal"/>
+<text x="732.8" y="60.5" class="pt-teal mono" font-size="12">src/splice.ts</text>
+<rect x="42.0" y="86.0" width="97.2" height="23.5" rx="11.75" class="pill-neutral"/>
+<text x="52.0" y="101.0" class="pt-neutral mono" font-size="11.5">prepareTail</text>
+<rect x="147.2" y="86.0" width="132.2" height="23.5" rx="11.75" class="pill-neutral"/>
+<text x="157.2" y="101.0" class="pt-neutral mono" font-size="11.5">refreshTailReads</text>
+<rect x="287.4" y="86.0" width="118.2" height="23.5" rx="11.75" class="pill-neutral"/>
+<text x="297.4" y="101.0" class="pt-neutral mono" font-size="11.5">rebaseMessages</text>
+<rect x="42.0" y="125.5" width="257.3" height="220.0" rx="8" class="inset"/>
+<text x="56.0" y="148.5" class="label-accent" font-size="10.5">WHAT IT DOES</text>
+<text x="56.0" y="171.2" class="t m" font-size="13">Carries the last N real rounds of a</text>
+<text x="56.0" y="190.7" class="t m" font-size="13">parent session after the synthetic</text>
+<text x="56.0" y="210.2" class="t m" font-size="13">prefix.</text>
+<rect x="311.3" y="125.5" width="257.3" height="220.0" rx="8" class="inset"/>
+<text x="325.3" y="148.5" class="label-accent" font-size="10.5">HOW IT WORKS</text>
+<circle cx="328.3" cy="166.0" r="2.2" class="dot"/>
+<text x="337.3" y="171.2" class="t m" font-size="13">Checks toolCall/toolResult pair</text>
+<text x="337.3" y="190.7" class="t m" font-size="13">integrity.</text>
+<circle cx="328.3" cy="211.0" r="2.2" class="dot"/>
+<text x="337.3" y="216.2" class="t m" font-size="13">Prunes superseded reads and</text>
+<text x="337.3" y="235.7" class="t m" font-size="13">errored retries.</text>
+<circle cx="328.3" cy="256.0" r="2.2" class="dot"/>
+<text x="337.3" y="261.1" class="t m" font-size="13"><tspan class="c">maxTailTokens</tspan> drops oldest</text>
+<text x="337.3" y="280.6" class="t m" font-size="13">whole rounds.</text>
+<circle cx="328.3" cy="301.0" r="2.2" class="dot"/>
+<text x="337.3" y="306.1" class="t m" font-size="13">Re-times messages onto one</text>
+<text x="337.3" y="325.6" class="t m" font-size="13">monotonic clock.</text>
+<rect x="580.7" y="125.5" width="257.3" height="220.0" rx="8" class="inset"/>
+<text x="594.7" y="148.5" class="label-accent" font-size="10.5">WHY IT MATTERS</text>
+<text x="594.7" y="171.2" class="t m" font-size="13">Continuations keep recent real work</text>
+<text x="594.7" y="190.7" class="t m" font-size="13">without orphaned tool results that</text>
+<text x="594.7" y="210.2" class="t m" font-size="13">providers reject.</text>
+</svg>

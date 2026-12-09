@@ -152,7 +152,9 @@ export function validateCheckpoint(raw: unknown): CuratedCheckpoint {
   const list = (v: unknown, at: string) => {
     if (v === undefined) return;
     if (!Array.isArray(v)) return void errs.push(`${at}: expected array`);
-    v.forEach((x, i) => str(x, `${at}[${i}]`, true));
+    v.forEach((x, i) => {
+      str(x, `${at}[${i}]`, true);
+    });
   };
   const posInt = (v: unknown, at: string) => {
     if (v !== undefined && !(Number.isInteger(v) && (v as number) >= 1)) errs.push(`${at}: expected integer >= 1`);
@@ -195,7 +197,10 @@ export function validateCheckpoint(raw: unknown): CuratedCheckpoint {
   if (cp.files !== undefined) {
     if (!Array.isArray(cp.files)) errs.push("files: expected array");
     else cp.files.forEach((f, i) => {
-      if (typeof f === "string") return str(f, `files[${i}]`, true);
+      if (typeof f === "string") {
+        str(f, `files[${i}]`, true);
+        return;
+      }
       const s = obj(f, `files[${i}]`, ["path", "offset", "limit", "symbols"], ["path"]);
       if (s) {
         str(s.path, `files[${i}].path`, true);

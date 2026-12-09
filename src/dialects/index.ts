@@ -45,5 +45,3 @@ export function apiFor(provider: string, model: string): string {
   if (/openai-responses/i.test(s)) return "openai-responses";
   return "openai-completions";
 }
-
-export const dialectKinds: DialectKind[] = ["plaintext_inject", "signed_boundary", "none"];

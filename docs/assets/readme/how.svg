@@ -1,0 +1,146 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 749" width="100%" role="img" aria-labelledby="t d">
+<title id="t">Pipeline: validate -&gt; plan -&gt; execute -&gt; shape -&gt; emit</title>
+<desc id="d">compileSession() in src/session.ts is the single entry point. It is stateless: no process.env or process.cwd mutation, so concurrent compiles in different repos do not interfere.
+
+validate - plan - execute - shape - emit
+
+1. validate - Parse the checkpoint against schema v2. File reads are capped at 48000 bytes total and 16000 per whole file; larger files are downgraded to a 100-line header read.
+2. plan - compileSteps turns the checkpoint into turns: user goal, git status -sb &amp;&amp; git log -n 5, file reads, optional baseline command, closing anchor.
+3. execute - Each planned tool call runs for real in cwd through a WorkspaceRunner, so every toolResult is genuine output.
+4. shape - The dialect resolved from provider, model and thinking level reshapes thinking blocks and tool-call ids for that API.
+5. emit - The harness emitter writes the session: a backdated Pi source session plus fork, or messages.jsonl.
+
+ The key idea: synthesize observations, never reasoning. The prefix is real tool output the model trusts, ending on a short completed assistant turn, so the live run resumes mid-task.</desc>
+<style>
+.canvas{fill:#f6f7f9;stroke:#e5e7eb}
+.card{fill:#ffffff;stroke:#e5e7eb}
+.inset{fill:#f0f2f6}
+.t,.th,.kicker,.label-accent,.num-t{font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif}
+.t{fill:#111827}
+.m{fill:#4b5563}
+.h1{letter-spacing:-0.02em}
+.b{font-weight:700;fill:#111827}
+.c,.mono{font-family:ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace}
+.c{font-size:0.92em;fill:#1d4ed8}
+.mid{text-anchor:middle}
+.up{letter-spacing:0.05em;font-weight:700}
+.kicker{font-weight:800;letter-spacing:0.08em;fill:#0f766e}
+.label-accent{font-weight:800;letter-spacing:0.08em;fill:#1d4ed8}
+.th{font-weight:700;letter-spacing:0.06em;fill:#4b5563}
+.rule{stroke:#e5e7eb;stroke-width:1}
+.dot{fill:#1d4ed8}
+.num{fill:#1d4ed8}
+.num-t{font-weight:800;fill:#ffffff}
+.pill-accent{fill:#eff6ff;stroke:#dbe7fe}
+.pill-teal{fill:#f0fdfa;stroke:#ccfbf1}
+.pill-amber{fill:#fffbeb;stroke:#fde68a}
+.pill-neutral{fill:#f0f2f6;stroke:#e5e7eb}
+.pt-accent{fill:#1d4ed8;font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif}
+.pt-teal{fill:#0f766e;font-family:ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace}
+.pt-amber{fill:#b45309;font-family:ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace}
+.pt-neutral{fill:#111827;font-family:ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace}
+.soft-accent{fill:#eff6ff;stroke:#dbe7fe}
+.soft-teal{fill:#f0fdfa;stroke:#ccfbf1}
+.bar-accent{fill:#1d4ed8}
+.bar-teal{fill:#0f766e}
+.chip{fill:#ffffff;stroke:#e5e7eb;stroke-width:1.5;animation:hi 5.6s ease infinite}
+.wire{stroke:#e5e7eb;stroke-width:2;stroke-linecap:round}
+.head{fill:none;stroke:#4b5563;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.signal{stroke:#1d4ed8;stroke-width:2.5;stroke-linecap:round;stroke-dasharray:10 60;opacity:0;animation:flow 5.6s linear infinite}
+@keyframes hi{0%,20.0%,100%{fill:#ffffff;stroke:#e5e7eb}3.0%,15.0%{fill:#eff6ff;stroke:#1d4ed8}}
+@keyframes flow{0%{stroke-dashoffset:10;opacity:1}10.0%{stroke-dashoffset:-60;opacity:1}10.1%,100%{opacity:0}}
+@media (prefers-color-scheme: dark){
+.canvas{fill:#0d1117;stroke:#30363d}
+.card{fill:#161b22;stroke:#30363d}
+.inset{fill:#1f2630}
+.t{fill:#e6edf3}
+.m{fill:#9ba5b1}
+.b{font-weight:700;fill:#e6edf3}
+.c{font-size:0.92em;fill:#6ea8fe}
+.kicker{font-weight:800;letter-spacing:0.08em;fill:#2dd4bf}
+.label-accent{font-weight:800;letter-spacing:0.08em;fill:#6ea8fe}
+.th{font-weight:700;letter-spacing:0.06em;fill:#9ba5b1}
+.rule{stroke:#30363d;stroke-width:1}
+.dot{fill:#6ea8fe}
+.num{fill:#6ea8fe}
+.num-t{font-weight:800;fill:#0d1117}
+.pill-accent{fill:#152238;stroke:#1f3a68}
+.pill-teal{fill:#0f2a28;stroke:#134e48}
+.pill-amber{fill:#2b2112;stroke:#5c4214}
+.pill-neutral{fill:#1f2630;stroke:#30363d}
+.pt-accent{fill:#6ea8fe;font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif}
+.pt-teal{fill:#2dd4bf;font-family:ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace}
+.pt-amber{fill:#f0b45a;font-family:ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace}
+.pt-neutral{fill:#e6edf3;font-family:ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace}
+.soft-accent{fill:#152238;stroke:#1f3a68}
+.soft-teal{fill:#0f2a28;stroke:#134e48}
+.bar-accent{fill:#6ea8fe}
+.bar-teal{fill:#2dd4bf}
+.chip{fill:#161b22;stroke:#30363d;stroke-width:1.5;animation:hi 5.6s ease infinite}
+.wire{stroke:#30363d;stroke-width:2;stroke-linecap:round}
+.head{fill:none;stroke:#9ba5b1;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.signal{stroke:#6ea8fe;stroke-width:2.5;stroke-linecap:round;stroke-dasharray:10 60;opacity:0;animation:flow 5.6s linear infinite}
+@keyframes hi{0%,20.0%,100%{fill:#161b22;stroke:#30363d}3.0%,15.0%{fill:#152238;stroke:#6ea8fe}}
+}
+@media (prefers-reduced-motion: reduce){.chip,.signal{animation:none}.signal{opacity:0}}
+</style>
+<rect x="0.5" y="0.5" width="879" height="748" rx="12" class="canvas"/>
+<text x="20.0" y="32.0" class="kicker" font-size="12">PART 1 - THE PROCESS</text>
+<text x="20.0" y="59.8" class="t m" font-size="15"><tspan class="c">compileSession()</tspan> in <tspan class="c">src/session.ts</tspan> is the single entry point. It is stateless: no <tspan class="c">process.env</tspan> or <tspan class="c">process.cwd</tspan></text>
+<text x="20.0" y="82.2" class="t m" font-size="15">mutation, so concurrent compiles in different repos do not interfere.</text>
+<rect x="20.0" y="105.0" width="840.0" height="84.0" rx="12" class="card"/>
+<rect x="161.0" y="129.0" width="95.4" height="36" rx="18" class="chip" style="animation-delay:0.00s;animation-duration:7.0s"/>
+<text x="208.7" y="151.7" class="t mono mid" font-size="13.0">validate</text>
+<line x1="262.4" y1="147.0" x2="294.4" y2="147.0" class="wire"/>
+<line x1="262.4" y1="147.0" x2="294.4" y2="147.0" class="signal" style="animation-delay:0.70s;animation-duration:7.0s"/>
+<path d="M288.4 142.0 L294.4 147.0 L288.4 152.0" class="head"/>
+<rect x="300.4" y="129.0" width="63.7" height="36" rx="18" class="chip" style="animation-delay:1.40s;animation-duration:7.0s"/>
+<text x="332.3" y="151.7" class="t mono mid" font-size="13.0">plan</text>
+<line x1="370.1" y1="147.0" x2="402.1" y2="147.0" class="wire"/>
+<line x1="370.1" y1="147.0" x2="402.1" y2="147.0" class="signal" style="animation-delay:2.10s;animation-duration:7.0s"/>
+<path d="M396.1 142.0 L402.1 147.0 L396.1 152.0" class="head"/>
+<rect x="408.1" y="129.0" width="87.5" height="36" rx="18" class="chip" style="animation-delay:2.80s;animation-duration:7.0s"/>
+<text x="451.9" y="151.7" class="t mono mid" font-size="13.0">execute</text>
+<line x1="501.6" y1="147.0" x2="533.6" y2="147.0" class="wire"/>
+<line x1="501.6" y1="147.0" x2="533.6" y2="147.0" class="signal" style="animation-delay:3.50s;animation-duration:7.0s"/>
+<path d="M527.6 142.0 L533.6 147.0 L527.6 152.0" class="head"/>
+<rect x="539.6" y="129.0" width="71.7" height="36" rx="18" class="chip" style="animation-delay:4.20s;animation-duration:7.0s"/>
+<text x="575.5" y="151.7" class="t mono mid" font-size="13.0">shape</text>
+<line x1="617.3" y1="147.0" x2="649.3" y2="147.0" class="wire"/>
+<line x1="617.3" y1="147.0" x2="649.3" y2="147.0" class="signal" style="animation-delay:4.90s;animation-duration:7.0s"/>
+<path d="M643.3 142.0 L649.3 147.0 L643.3 152.0" class="head"/>
+<rect x="655.3" y="129.0" width="63.7" height="36" rx="18" class="chip" style="animation-delay:5.60s;animation-duration:7.0s"/>
+<text x="687.2" y="151.7" class="t mono mid" font-size="13.0">emit</text>
+<rect x="20.0" y="205.0" width="413.0" height="146.9" rx="12" class="card"/>
+<text x="38.0" y="234.0" class="label-accent" font-size="11">STEP 1</text>
+<text x="38.0" y="260.9" class="t" font-size="17"><tspan class="b">validate</tspan></text>
+<text x="38.0" y="285.3" class="t m" font-size="13.5">Parse the checkpoint against schema v2. File reads are</text>
+<text x="38.0" y="306.2" class="t m" font-size="13.5">capped at 48000 bytes total and 16000 per whole file; larger</text>
+<text x="38.0" y="327.1" class="t m" font-size="13.5">files are downgraded to a 100-line header read.</text>
+<rect x="447.0" y="205.0" width="413.0" height="146.9" rx="12" class="card"/>
+<text x="465.0" y="234.0" class="label-accent" font-size="11">STEP 2</text>
+<text x="465.0" y="260.9" class="t" font-size="17"><tspan class="b">plan</tspan></text>
+<text x="465.0" y="285.3" class="t m" font-size="13.5"><tspan class="c">compileSteps</tspan> turns the checkpoint into turns: user goal,</text>
+<text x="465.0" y="306.2" class="t m" font-size="13.5"><tspan class="c">git status -sb &amp;&amp; git log -n 5</tspan>, file reads, optional</text>
+<text x="465.0" y="327.1" class="t m" font-size="13.5">baseline command, closing anchor.</text>
+<rect x="20.0" y="365.9" width="413.0" height="125.9" rx="12" class="card"/>
+<text x="38.0" y="394.9" class="label-accent" font-size="11">STEP 3</text>
+<text x="38.0" y="421.7" class="t" font-size="17"><tspan class="b">execute</tspan></text>
+<text x="38.0" y="446.2" class="t m" font-size="13.5">Each planned tool call runs for real in <tspan class="c">cwd</tspan> through a</text>
+<text x="38.0" y="467.1" class="t m" font-size="13.5"><tspan class="c">WorkspaceRunner</tspan>, so every toolResult is genuine output.</text>
+<rect x="447.0" y="365.9" width="413.0" height="125.9" rx="12" class="card"/>
+<text x="465.0" y="394.9" class="label-accent" font-size="11">STEP 4</text>
+<text x="465.0" y="421.7" class="t" font-size="17"><tspan class="b">shape</tspan></text>
+<text x="465.0" y="446.2" class="t m" font-size="13.5">The dialect resolved from provider, model and thinking level</text>
+<text x="465.0" y="467.1" class="t m" font-size="13.5">reshapes thinking blocks and tool-call ids for that API.</text>
+<rect x="20.0" y="505.8" width="413.0" height="125.9" rx="12" class="card"/>
+<text x="38.0" y="534.8" class="label-accent" font-size="11">STEP 5</text>
+<text x="38.0" y="561.7" class="t" font-size="17"><tspan class="b">emit</tspan></text>
+<text x="38.0" y="586.1" class="t m" font-size="13.5">The harness emitter writes the session: a backdated Pi</text>
+<text x="38.0" y="607.0" class="t m" font-size="13.5">source session plus fork, or <tspan class="c">messages.jsonl</tspan>.</text>
+<rect x="20.0" y="647.8" width="840.0" height="81.0" rx="10" class="soft-accent"/>
+<defs><clipPath id="clip1"><rect x="20.0" y="647.8" width="840.0" height="81.0" rx="12"/></clipPath></defs>
+<rect x="20.0" y="647.8" width="4" height="81.0" class="bar-accent" clip-path="url(#clip1)"/>
+<text x="42.0" y="681.0" class="t" font-size="14.5"><tspan class="b">The key idea:</tspan> synthesize observations, never reasoning. The prefix is real tool output the model trusts, ending on a</text>
+<text x="42.0" y="703.5" class="t" font-size="14.5">short completed assistant turn, so the live run resumes mid-task.</text>
+</svg>

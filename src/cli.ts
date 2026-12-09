@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { writeForkedSession } from "./emitters/pi.ts";
+import { writeForkedSession } from "./emitters/index.ts";
 import { validateCheckpoint, type CuratedCheckpoint, type PromptStyle, type ThinkingLevel } from "./manifest.ts";
 import type { PreludeMode } from "./ir.ts";
 import { compileHistoricSliceSet, historicPrompt, validateHistoricSliceSet, type HistoricMode } from "./historic.ts";

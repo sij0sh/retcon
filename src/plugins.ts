@@ -1,6 +1,6 @@
 // Compile-pipeline plugin hooks. Core knows only this interface; extension-specific logic
 // (ledgers, lineage, triggers, harness commands) lives in plugins and is never imported by core.
-import type { DialectKind } from "./dialects/types.ts";
+import type { DialectKind } from "./dialects/index.ts";
 import type { TurnPlan } from "./ir.ts";
 import type { CuratedCheckpoint, ThinkingLevel } from "./manifest.ts";
 import type { Msg } from "./prune.ts";

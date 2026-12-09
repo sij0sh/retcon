@@ -3,7 +3,7 @@ import type { ExecutedTurn } from "../executor.ts";
 import type { CanonicalMessage, DialectContext } from "./types.ts";
 
 const hex = (n: number) => randomBytes(n).toString("hex");
-export const tokens = (s: string) => Math.ceil(s.length / 3.6);
+const tokens = (s: string) => Math.ceil(s.length / 3.6);
 
 export interface ShapeOptions {
   /** Emit `thinking` blocks for turns that carry `think`. */

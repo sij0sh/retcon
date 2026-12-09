@@ -1,7 +1,7 @@
 // SpliceTail: carry the last N real rounds of a parent session verbatim after the synthetic prefix.
 // Generic (harness-agnostic, extension-agnostic): pair integrity, safe pruning, per-dialect thinking
 // routing, and re-timing so the spliced tail follows the prefix on one monotonic clock.
-import type { DialectKind } from "./dialects/types.ts";
+import type { DialectKind } from "./dialects/index.ts";
 import { piRunner, type WorkspaceRunner } from "./executor.ts";
 import { approxTokens, dropPairs, errorRetryIds, pairs, supersededIds, type Msg } from "./prune.ts";
 

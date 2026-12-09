@@ -1,0 +1,136 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 447" width="100%" role="img" aria-labelledby="t d">
+<title id="t">Part 1: CLI</title>
+<desc id="d">Each stage lives in its own module. Core never imports harness- or extension-specific code; that goes through emitters, dialects and plugins.
+
+ 1. CLI
+
+Source: src/cli.ts
+Touches: compile, start, historic, prune, serve
+
+What it does. Command-line front end run by bin/retcon. Builds a checkpoint from --checkpoint, stdin, or --goal plus --files, then calls the library.
+
+How it works.
+
+- compile prints the session path, --json the full result, --stdout the JSONL.
+- start compiles for Pi and launches pi --session &lt;fork.
+- Without --out-dir output goes to a fresh retcon- temp dir.
+
+Why it matters. One entry point for scripts and humans; the same options map onto CompileRequest.</desc>
+<style>
+.canvas{fill:#f6f7f9;stroke:#e5e7eb}
+.card{fill:#ffffff;stroke:#e5e7eb}
+.inset{fill:#f0f2f6}
+.t,.th,.kicker,.label-accent,.num-t{font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif}
+.t{fill:#111827}
+.m{fill:#4b5563}
+.h1{letter-spacing:-0.02em}
+.b{font-weight:700;fill:#111827}
+.c,.mono{font-family:ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace}
+.c{font-size:0.92em;fill:#1d4ed8}
+.mid{text-anchor:middle}
+.up{letter-spacing:0.05em;font-weight:700}
+.kicker{font-weight:800;letter-spacing:0.08em;fill:#0f766e}
+.label-accent{font-weight:800;letter-spacing:0.08em;fill:#1d4ed8}
+.th{font-weight:700;letter-spacing:0.06em;fill:#4b5563}
+.rule{stroke:#e5e7eb;stroke-width:1}
+.dot{fill:#1d4ed8}
+.num{fill:#1d4ed8}
+.num-t{font-weight:800;fill:#ffffff}
+.pill-accent{fill:#eff6ff;stroke:#dbe7fe}
+.pill-teal{fill:#f0fdfa;stroke:#ccfbf1}
+.pill-amber{fill:#fffbeb;stroke:#fde68a}
+.pill-neutral{fill:#f0f2f6;stroke:#e5e7eb}
+.pt-accent{fill:#1d4ed8;font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif}
+.pt-teal{fill:#0f766e;font-family:ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace}
+.pt-amber{fill:#b45309;font-family:ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace}
+.pt-neutral{fill:#111827;font-family:ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace}
+.soft-accent{fill:#eff6ff;stroke:#dbe7fe}
+.soft-teal{fill:#f0fdfa;stroke:#ccfbf1}
+.bar-accent{fill:#1d4ed8}
+.bar-teal{fill:#0f766e}
+.chip{fill:#ffffff;stroke:#e5e7eb;stroke-width:1.5;animation:hi 5.6s ease infinite}
+.wire{stroke:#e5e7eb;stroke-width:2;stroke-linecap:round}
+.head{fill:none;stroke:#4b5563;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.signal{stroke:#1d4ed8;stroke-width:2.5;stroke-linecap:round;stroke-dasharray:10 60;opacity:0;animation:flow 5.6s linear infinite}
+@keyframes hi{0%,100.0%,100%{fill:#ffffff;stroke:#e5e7eb}15.0%,75.0%{fill:#eff6ff;stroke:#1d4ed8}}
+@keyframes flow{0%{stroke-dashoffset:10;opacity:1}50.0%{stroke-dashoffset:-60;opacity:1}50.1%,100%{opacity:0}}
+@media (prefers-color-scheme: dark){
+.canvas{fill:#0d1117;stroke:#30363d}
+.card{fill:#161b22;stroke:#30363d}
+.inset{fill:#1f2630}
+.t{fill:#e6edf3}
+.m{fill:#9ba5b1}
+.b{font-weight:700;fill:#e6edf3}
+.c{font-size:0.92em;fill:#6ea8fe}
+.kicker{font-weight:800;letter-spacing:0.08em;fill:#2dd4bf}
+.label-accent{font-weight:800;letter-spacing:0.08em;fill:#6ea8fe}
+.th{font-weight:700;letter-spacing:0.06em;fill:#9ba5b1}
+.rule{stroke:#30363d;stroke-width:1}
+.dot{fill:#6ea8fe}
+.num{fill:#6ea8fe}
+.num-t{font-weight:800;fill:#0d1117}
+.pill-accent{fill:#152238;stroke:#1f3a68}
+.pill-teal{fill:#0f2a28;stroke:#134e48}
+.pill-amber{fill:#2b2112;stroke:#5c4214}
+.pill-neutral{fill:#1f2630;stroke:#30363d}
+.pt-accent{fill:#6ea8fe;font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif}
+.pt-teal{fill:#2dd4bf;font-family:ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace}
+.pt-amber{fill:#f0b45a;font-family:ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace}
+.pt-neutral{fill:#e6edf3;font-family:ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace}
+.soft-accent{fill:#152238;stroke:#1f3a68}
+.soft-teal{fill:#0f2a28;stroke:#134e48}
+.bar-accent{fill:#6ea8fe}
+.bar-teal{fill:#2dd4bf}
+.chip{fill:#161b22;stroke:#30363d;stroke-width:1.5;animation:hi 5.6s ease infinite}
+.wire{stroke:#30363d;stroke-width:2;stroke-linecap:round}
+.head{fill:none;stroke:#9ba5b1;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.signal{stroke:#6ea8fe;stroke-width:2.5;stroke-linecap:round;stroke-dasharray:10 60;opacity:0;animation:flow 5.6s linear infinite}
+@keyframes hi{0%,100.0%,100%{fill:#161b22;stroke:#30363d}15.0%,75.0%{fill:#152238;stroke:#6ea8fe}}
+}
+@media (prefers-reduced-motion: reduce){.chip,.signal{animation:none}.signal{opacity:0}}
+</style>
+<rect x="0.5" y="0.5" width="879" height="446" rx="12" class="canvas"/>
+<text x="20.0" y="32.0" class="kicker" font-size="12">PART 2 - THE PARTS</text>
+<text x="20.0" y="59.8" class="t m" font-size="15">Each stage lives in its own module. Core never imports harness- or extension-specific code; that goes through emitters,</text>
+<text x="20.0" y="82.2" class="t m" font-size="15">dialects and plugins.</text>
+<rect x="20.0" y="105.0" width="840.0" height="322.0" rx="12" class="card"/>
+<circle cx="57.0" cy="142.0" r="15" class="num"/>
+<text x="57.0" y="146.5" class="num-t mid" font-size="13">1</text>
+<text x="82.0" y="149.2" class="t" font-size="18"><tspan class="b">CLI</tspan></text>
+<rect x="744.8" y="130.0" width="93.2" height="24.0" rx="12.0" class="pill-teal"/>
+<text x="754.8" y="145.5" class="pt-teal mono" font-size="12">src/cli.ts</text>
+<rect x="42.0" y="171.0" width="69.1" height="23.5" rx="11.75" class="pill-neutral"/>
+<text x="52.0" y="186.0" class="pt-neutral mono" font-size="11.5">compile</text>
+<rect x="119.1" y="171.0" width="55.1" height="23.5" rx="11.75" class="pill-neutral"/>
+<text x="129.1" y="186.0" class="pt-neutral mono" font-size="11.5">start</text>
+<rect x="182.2" y="171.0" width="76.1" height="23.5" rx="11.75" class="pill-neutral"/>
+<text x="192.2" y="186.0" class="pt-neutral mono" font-size="11.5">historic</text>
+<rect x="266.3" y="171.0" width="55.1" height="23.5" rx="11.75" class="pill-neutral"/>
+<text x="276.3" y="186.0" class="pt-neutral mono" font-size="11.5">prune</text>
+<rect x="329.4" y="171.0" width="55.1" height="23.5" rx="11.75" class="pill-neutral"/>
+<text x="339.4" y="186.0" class="pt-neutral mono" font-size="11.5">serve</text>
+<rect x="42.0" y="210.5" width="257.3" height="194.5" rx="8" class="inset"/>
+<text x="56.0" y="233.5" class="label-accent" font-size="10.5">WHAT IT DOES</text>
+<text x="56.0" y="256.1" class="t m" font-size="13">Command-line front end run by</text>
+<text x="56.0" y="275.6" class="t m" font-size="13"><tspan class="c">bin/retcon</tspan>. Builds a checkpoint</text>
+<text x="56.0" y="295.1" class="t m" font-size="13">from <tspan class="c">--checkpoint</tspan>, stdin, or</text>
+<text x="56.0" y="314.6" class="t m" font-size="13"><tspan class="c">--goal</tspan> plus <tspan class="c">--files</tspan>, then calls the</text>
+<text x="56.0" y="334.1" class="t m" font-size="13">library.</text>
+<rect x="311.3" y="210.5" width="257.3" height="194.5" rx="8" class="inset"/>
+<text x="325.3" y="233.5" class="label-accent" font-size="10.5">HOW IT WORKS</text>
+<circle cx="328.3" cy="251.0" r="2.2" class="dot"/>
+<text x="337.3" y="256.1" class="t m" font-size="13"><tspan class="c">compile</tspan> prints the session path,</text>
+<text x="337.3" y="275.6" class="t m" font-size="13"><tspan class="c">--json</tspan> the full result, <tspan class="c">--stdout</tspan></text>
+<text x="337.3" y="295.1" class="t m" font-size="13">the JSONL.</text>
+<circle cx="328.3" cy="315.5" r="2.2" class="dot"/>
+<text x="337.3" y="320.6" class="t m" font-size="13"><tspan class="c">start</tspan> compiles for Pi and launches</text>
+<text x="337.3" y="340.1" class="t m" font-size="13"><tspan class="c">pi --session &lt;fork&gt;</tspan>.</text>
+<circle cx="328.3" cy="360.5" r="2.2" class="dot"/>
+<text x="337.3" y="365.6" class="t m" font-size="13">Without <tspan class="c">--out-dir</tspan> output goes to</text>
+<text x="337.3" y="385.1" class="t m" font-size="13">a fresh <tspan class="c">retcon-*</tspan> temp dir.</text>
+<rect x="580.7" y="210.5" width="257.3" height="194.5" rx="8" class="inset"/>
+<text x="594.7" y="233.5" class="label-accent" font-size="10.5">WHY IT MATTERS</text>
+<text x="594.7" y="256.1" class="t m" font-size="13">One entry point for scripts and</text>
+<text x="594.7" y="275.6" class="t m" font-size="13">humans; the same options map onto</text>
+<text x="594.7" y="295.1" class="t m" font-size="13"><tspan class="c">CompileRequest</tspan>.</text>
+</svg>

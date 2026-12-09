@@ -1,7 +1,7 @@
 // Plain OpenAI-style chat `messages[]`, one JSON message per line (also written as messages.jsonl).
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { CanonicalMessage } from "../dialects/types.ts";
+import type { CanonicalMessage } from "../dialects/index.ts";
 import type { SessionEmitter } from "./types.ts";
 
 const text = (content: CanonicalMessage[]) =>

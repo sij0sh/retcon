@@ -1,6 +1,6 @@
 {
   "name": "retcon",
-  "version": "0.1.25",
+  "version": "0.1.26",
   "private": true,
   "type": "module",
   "description": "Deterministic synthetic memory compiler for coding agent sessions.",
@@ -28,7 +28,11 @@
     "./historic-schema": "./schemas/historic-slice-set.json"
   },
   "scripts": {
+    "arch": "depcruise src --config .dependency-cruiser.cjs",
+    "lint": "biome check .",
     "typecheck": "tsc -p tsconfig.json",
+    "knip": "knip",
+    "guard": "node .github/scripts/ci-guard.mjs",
     "build": "rm -rf dist && tsc -p tsconfig.build.json",
     "test": "node --experimental-strip-types --no-warnings --test test/*.test.ts",
     "test:dist": "npm run build && node dist/cli.js --help > /dev/null",
@@ -44,7 +48,10 @@
     "schemas/historic-slice-set.json"
   ],
   "devDependencies": {
+    "@biomejs/biome": "^2.6.10",
     "@types/node": "^22.19.0",
+    "dependency-cruiser": "^18.9.1",
+    "knip": "^6.55.0",
     "typescript": "^5.8.0"
   }
 }

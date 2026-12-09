@@ -40,7 +40,10 @@ function repo() {
 }
 
 let ts = Date.parse("2026-11-20T10:00:00Z");
-const at = () => new Date((ts += 1000)).toISOString();
+const at = () => {
+  ts += 1000;
+  return new Date(ts).toISOString();
+};
 const entry = (id: string, parentId: string | null, message: Msg) => ({ type: "message", id, parentId, timestamp: at(), message });
 const u = (id: string, p: string | null, t: string) => entry(id, p, { role: "user", content: [{ type: "text", text: t }] });
 const a = (id: string, p: string, t: string) => entry(id, p, { role: "assistant", content: [{ type: "text", text: t }], stopReason: "stop" });
