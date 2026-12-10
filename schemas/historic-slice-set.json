@@ -40,7 +40,7 @@
         "end_kind": { "enum": ["compaction", "clean_stop", "tool_turn_end", "aborted"], "default": "clean_stop" },
         "start_timestamp": { "type": ["string", "null"] },
         "end_timestamp": { "type": ["string", "null"] },
-        "native_branch_eligible": { "type": "boolean", "description": "Optional opt-out (false forces synthetic). Inferred when omitted." },
+        "native_branch_eligible": { "type": "boolean", "description": "Optional opt-out (false forces synthetic). Native otherwise inferred: Pi recording on disk + end_entry_id chains to a root in-file." },
         "first_request": { "type": "string" },
         "as_of": {
           "type": "object",

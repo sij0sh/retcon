@@ -14,7 +14,7 @@ import { executeSteps, gitSnapshotRunner, historicText, repoPath, type GitSnapsh
 import type { Call, Step } from "./ir.ts";
 import { DEFAULT_MAX_READ_BYTES, DEFAULT_MAX_SINGLE_FILE_BYTES, HEADER_LINES, type FileSlice, type ThinkingLevel } from "./manifest.ts";
 import { runHook, type PluginContext, type RetconPlugin } from "./plugins.ts";
-import { approxTokens, loadPiContext, type Msg } from "./prune.ts";
+import { approxTokens, loadPiContext, piAncestryComplete, type Msg } from "./prune.ts";
 import type { CompileTarget } from "./session.ts";
 import { pairIntegrity, prepareTail, rebaseMessages, type TailReport } from "./splice.ts";
 import {
@@ -148,7 +148,7 @@ export interface HistoricCompileRequest {
   /** Topic for synthetic Turn 1 (HistoricSliceSet.query.goal). */
   goal?: string | null;
   target?: CompileTarget;
-  /** auto (default): native when a Pi recording + end_entry_id are present (and `native_branch_eligible` is not false); else synthetic. */
+  /** auto (default): native when a Pi recording's end_entry_id chains to a root in-file (and `native_branch_eligible` is not false); else synthetic. */
   mode?: HistoricMode;
   /** Cap on recorded conversation tokens (native context, or the Pi span in synthetic mode; default 40k there). */
   maxTokens?: number;
@@ -208,12 +208,19 @@ export async function compileHistoricSlice(req: HistoricCompileRequest): Promise
   const closing = historicClosing(slice);
   const warnings: string[] = [];
 
-  const piFile = piRecording(slice);
   const endId = slice.end_entry_id as string;
+  const recording = piRecording(slice);
+  // Inferred, not trusted from the producer: end_entry_id must chain to a root inside the recording.
+  const piFile = recording && piAncestryComplete(recording, endId) ? recording : undefined;
+  if (recording && !piFile) warnings.push(`end_entry_id ${endId} has incomplete ancestry in ${recording}: recorded span skipped`);
   const canNative = Boolean(piFile) && slice.native_branch_eligible !== false;
   const requested = req.mode ?? "auto";
   if (requested === "native" && !canNative) {
-    const why = !piFile ? "no Pi recording with end_entry_id on disk" : "native_branch_eligible is false";
+    const why = !recording
+      ? "no Pi recording with end_entry_id on disk"
+      : !piFile
+        ? "end_entry_id ancestry incomplete in recording"
+        : "native_branch_eligible is false";
     throw new Error(`${slice.slice_id}: not native-eligible (harness ${slice.harness}; ${why})`);
   }
   const mode: "native" | "synthetic" = requested === "synthetic" || !canNative ? "synthetic" : "native";

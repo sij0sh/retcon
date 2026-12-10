@@ -21,7 +21,7 @@ export interface HistoricSlice {
   end_kind?: SliceEndKind;
   start_timestamp?: string | null;
   end_timestamp?: string | null;
-  /** Optional opt-out: `false` forces synthetic. Eligibility is inferred (Pi + recording present + end_entry_id). */
+  /** Optional opt-out: `false` forces synthetic. Eligibility is inferred (Pi recording on disk + end_entry_id chains to a root in-file). */
   native_branch_eligible?: boolean;
   first_request?: string;
   /** Default `{ sha: null, basis: "unavailable", dirty_paths: [] }`. */

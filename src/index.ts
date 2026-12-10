@@ -72,6 +72,7 @@ export {
   dropPairs,
   errorRetryIds,
   loadPiContext,
+  piAncestryComplete,
   loadPiMessages,
   pairs,
   refreshReads,

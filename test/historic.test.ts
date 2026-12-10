@@ -11,6 +11,7 @@ import {
   historicPrompt,
   loadPiContextAt,
   loadPiMessages,
+  piAncestryComplete,
   prepareTail,
   validateHistoricSliceSet,
   type HistoricSlice,
@@ -167,6 +168,25 @@ test("historic: prepareTail 'historic' keeps errored retries; 'live' drops them;
   assert.equal(errs(prepareTail(ctx, { dialect: "plaintext_inject" }).messages), 0);
   const cut = prepareTail(ctx.slice(0, -1), { dialect: "none", prune: "historic", closingText: "STATE LOADED" }).messages;
   assert.equal(text(cut.at(-1)!), "STATE LOADED");
+});
+
+test("historic: native eligibility inferred from in-file ancestry (missing entry / dangling parent → synthetic)", async () => {
+  const good = piSession();
+  assert.equal(piAncestryComplete(good, "a2"), true);
+  assert.equal(piAncestryComplete(good, "zz"), false);
+  const broken = join(tmp(), "broken.jsonl");
+  writeFileSync(broken, readFileSync(good, "utf8").split("\n").filter((l) => !l.includes('"id":"u1"')).join("\n"));
+  assert.equal(piAncestryComplete(broken, "a2"), false);
+  for (const [file, end] of [[broken, "a2"], [good, "zz"]] as const) {
+    const res = await compileHistoricSlice({ cwd: tmp(), slice: slice({ recording_file: file, end_entry_id: end }), target: { harness: "messages" }, format: "jsonl" });
+    assert.equal(res.mode, "synthetic");
+    assert.equal(res.recordedMessages, 0);
+    assert.ok(res.warnings.some((w) => /incomplete ancestry/.test(w)));
+  }
+  await assert.rejects(
+    compileHistoricSlice({ cwd: tmp(), slice: slice({ recording_file: broken, end_entry_id: "a2" }), mode: "native" }),
+    /ancestry incomplete/,
+  );
 });
 
 test("historic: native compile = Pi context at end_entry_id, ends on assistant stop", async () => {

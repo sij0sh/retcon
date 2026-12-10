@@ -131,15 +131,31 @@ export async function refreshReads(
   return { messages: out, changed };
 }
 
+/** Pi session body entries (header dropped), migrated to the current SDK version. */
+function readPiEntries(sessionFile: string): any[] {
+  const entries = parseSessionEntries(readFileSync(sessionFile, "utf8")) as any[];
+  migrateSessionEntries(entries);
+  return entries.filter((e) => e.type !== "session" && e.id);
+}
+
+/** True when `entryId` exists and its parentId chain reaches a root inside this file (no dangling parent, no cycle). */
+export function piAncestryComplete(sessionFile: string, entryId: string): boolean {
+  const byId = new Map(readPiEntries(sessionFile).map((e) => [e.id as string, e]));
+  const seen = new Set<string>();
+  for (let id: string | null | undefined = entryId; id; id = byId.get(id)?.parentId) {
+    if (seen.has(id) || !byId.has(id)) return false;
+    seen.add(id);
+  }
+  return true;
+}
+
 /**
  * Pi's model context at `entryId` (default: the file's last entry, i.e. the active leaf) via the Pi SDK:
  * walks parentId to root (abandoned `/tree` branches excluded); the latest compaction on the path becomes
  * its summary + kept entries. Converted to LLM roles (summaries → user text).
  */
 export function loadPiContext(sessionFile: string, entryId?: string): Msg[] {
-  const entries = parseSessionEntries(readFileSync(sessionFile, "utf8")) as any[];
-  migrateSessionEntries(entries);
-  const body = entries.filter((e) => e.type !== "session" && e.id);
+  const body = readPiEntries(sessionFile);
   // buildSessionContext silently falls back to the file's last entry for an unknown id.
   if (entryId !== undefined && !body.some((e) => e.id === entryId)) throw new Error(`entry ${entryId} not found in ${sessionFile}`);
   const { messages } = buildSessionContext(body, entryId);
