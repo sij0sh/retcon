@@ -7,8 +7,8 @@ import { join } from "node:path";
 import { DEFAULT_MODEL, DEFAULT_PROVIDER, DEFAULT_THINKING } from "./defaults.ts";
 import { apiFor, resolveDialect, type DialectKind } from "./dialects/index.ts";
 import { resolveEmitter, type Harness } from "./emitters/index.ts";
-import { executeSteps, piRunner, type ExecutedTurn, type WorkspaceRunner } from "./executor.ts";
-import { compileSteps, gitState, renderRecallPacket, turn1For, type PreludeMode } from "./ir.ts";
+import { executeSteps, piRunner, type WorkspaceRunner } from "./executor.ts";
+import { compileSteps, gitState, renderTurn1 } from "./ir.ts";
 import {
   DEFAULT_MAX_READ_BYTES,
   DEFAULT_MAX_SINGLE_FILE_BYTES,
@@ -62,8 +62,6 @@ export interface CompileRequest {
   includeGitDiff?: boolean | { maxBytes?: number };
   /** Pi: written as the fork header's `parentSession` (real parent instead of the synthetic source). */
   parentSession?: string;
-  /** "recall": verbatim goal, recorded `remember investigate` packet, then reads (default "none"). */
-  prelude?: PreludeMode;
   plugins?: RetconPlugin[];
 }
 
@@ -100,7 +98,6 @@ export interface CompileResult {
   tailReport?: TailReport;
   /** Planned files skipped because the tail edits them. */
   tailEdited: string[];
-  prelude: PreludeMode;
   prefixThinking: ThinkingLevel;
   prefixProvider: string;
   prefixModel: string;
@@ -123,22 +120,6 @@ export function continuePromptFor(o: {
   return `${CONTINUE_PROMPT}\n\n[${ran}; ${notes.join(", ")}.]`;
 }
 
-/** Recall prelude: append what this compile actually confirmed on disk to the closing turn. */
-function appendLedger(turns: ExecutedTurn[], baselineCmd: string | undefined, packetRows: number): ExecutedTurn[] {
-  const calls = turns.flatMap((t) => ("calls" in t ? t.calls : []));
-  const read = calls.filter((c) => c.tool === "read" && !c.result.isError).map((c) => (c.args as { path: string }).path);
-  const base = baselineCmd ? calls.find((c) => c.tool === "bash" && (c.args as { command: string }).command === baselineCmd) : undefined;
-  const parts = [`read ${read.length ? read.join(", ") : "nothing"}`];
-  if (base) parts.push(`baseline ${base.result.isError ? "failed" : "ok"}`);
-  const ledger = `Confirmed on disk this session: ${parts.join("; ")}. Packet items not re-checkable here: ${packetRows}.`;
-  const out = [...turns];
-  const last = out.at(-1);
-  if (last && !("user" in last)) {
-    out[out.length - 1] = { ...last, say: last.say ? `${last.say}\n\n${ledger}` : ledger };
-  }
-  return out;
-}
-
 const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
 
 export async function compileSession(req: CompileRequest): Promise<CompileResult> {
@@ -151,7 +132,6 @@ export async function compileSession(req: CompileRequest): Promise<CompileResult
   const prefixThinking = t.prefixThinking ?? thinking;
   const prefixProvider = t.prefixProvider ?? provider;
   const prefixModel = t.prefixModel ?? model;
-  const prelude: PreludeMode = req.prelude ?? "none";
   // Dialect follows the live target; the prefix is shaped with the prefix thinking level (off → no thinking).
   const dialect = resolveDialect({ dialect: t.dialect, provider, model, thinking });
   const ctx: PluginContext = { cwd: req.cwd, provider, model, thinking, dialect: dialect.kind };
@@ -183,20 +163,19 @@ export async function compileSession(req: CompileRequest): Promise<CompileResult
     cp.options?.maxSingleFileBytes ?? DEFAULT_MAX_SINGLE_FILE_BYTES,
   );
   const effective: CuratedCheckpoint = { ...cp, files: selected };
-  const turn1 = turn1For(effective, prelude);
+  const turn1 = renderTurn1(effective);
   const repo = gitState(req.cwd);
   const startMs = Date.now() - 3600e3;
   const steps = await runHook(
     req.plugins,
     "steps",
-    compileSteps(effective, repo, prefixThinking, { includeGitDiff: req.includeGitDiff, excludeDiffPaths: tailEdited, prelude, downgraded }),
+    compileSteps(effective, repo, prefixThinking, { includeGitDiff: req.includeGitDiff, excludeDiffPaths: tailEdited, downgraded }),
     ctx,
   );
 
   // 2. Execute
   const runner = req.runner ?? piRunner(req.cwd);
-  const executed = await executeSteps(steps, runner);
-  const turns = prelude === "recall" ? appendLedger(executed, effective.baseline_cmd, renderRecallPacket(effective).rows) : executed;
+  const turns = await executeSteps(steps, runner);
   const tailMessages =
     tail && req.refreshTailReads && tail.messages.length
       ? (await refreshTailReads(tail.messages, { cwd: req.cwd, runner })).messages
@@ -257,7 +236,6 @@ export async function compileSession(req: CompileRequest): Promise<CompileResult
     tailMessages: spliced.length,
     ...(tail ? { tailReport: tail.report } : {}),
     tailEdited,
-    prelude,
     prefixThinking,
     prefixProvider,
     prefixModel,

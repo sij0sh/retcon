@@ -13,7 +13,7 @@ How it works.
 - Turn 2: git status/log, optional bounded git diff (12000 bytes default), file reads.
 - Turn 3: optional baseline_cmd.
 - Last: closing anchor, always a completed assistant turn.
-- --prelude recall adds a recorded remember lookup turn.
+- steps plugins may add recorded (never run) calls.
 
 Why it matters. Keeping planning pure makes the output deterministic and testable without a repo.</desc>
 <style>
@@ -122,8 +122,8 @@ Why it matters. Keeping planning pure makes the output deterministic and testabl
 <text x="337.3" y="306.1" class="t m" font-size="13">Last: closing anchor, always a</text>
 <text x="337.3" y="325.6" class="t m" font-size="13">completed assistant turn.</text>
 <circle cx="328.3" cy="346.0" r="2.2" class="dot"/>
-<text x="337.3" y="351.1" class="t m" font-size="13"><tspan class="c">--prelude recall</tspan> adds a</text>
-<text x="337.3" y="370.6" class="t m" font-size="13">recorded <tspan class="c">remember</tspan> lookup turn.</text>
+<text x="337.3" y="351.1" class="t m" font-size="13"><tspan class="c">steps</tspan> plugins may add</text>
+<text x="337.3" y="370.6" class="t m" font-size="13">recorded (never run) calls.</text>
 <rect x="580.7" y="125.5" width="257.3" height="265.0" rx="8" class="inset"/>
 <text x="594.7" y="148.5" class="label-accent" font-size="10.5">WHY IT MATTERS</text>
 <text x="594.7" y="171.2" class="t m" font-size="13">Keeping planning pure makes the</text>

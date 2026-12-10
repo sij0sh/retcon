@@ -1,18 +1,15 @@
 // Stage 1 — Planner: CuratedCheckpoint + git state → Step[] (turn-plan IR). Pure; no tool execution.
 import { execFileSync } from "node:child_process";
-import { filePath, normalizeFileSpec, type CuratedCheckpoint, type FileSlice, type ThinkingLevel } from "./manifest.ts";
+import { normalizeFileSpec, type CuratedCheckpoint, type FileSlice, type ThinkingLevel } from "./manifest.ts";
 
 export type Call =
   | { tool: "read"; args: { path: string; offset?: number; limit?: number } }
   | {
       tool: "bash";
       args: { command: string; timeout?: number };
-      /** Pre-recorded result: the executor returns it instead of running the command (recall prelude). */
+      /** Pre-recorded result: the executor returns it instead of running the command (e.g. plugin-injected steps). */
       recorded?: { content: string; isError?: boolean };
     };
-
-/** Opening shape of the synthetic prefix. "recall": verbatim goal → recorded `remember` packet → reads. */
-export type PreludeMode = "none" | "recall";
 
 /** One planned turn: a user message, or an assistant turn with optional thinking/text/tool calls. */
 export type Step =
@@ -110,77 +107,11 @@ export function renderTurn1(cp: CuratedCheckpoint): string {
   }
 }
 
-/** Turn 1 for a prelude: recall keeps the goal verbatim unless a contract/prose style was asked for explicitly. */
-export function turn1For(cp: CuratedCheckpoint, prelude: PreludeMode = "none"): string {
-  const style = cp.options?.prompt_style;
-  if (prelude === "recall" && style !== "contract" && style !== "prose") return cp.task.goal;
-  return renderTurn1(cp);
-}
-
-const STOP = new Set(
-  ("the a an and or of to in on for with from into that this when then than make sure fix fixed fixes add use not is are be by it its as " +
-    "at so need needs want wants issue issues two one three should would could just only also any all some every our your their there " +
-    "here what which while about after before does doesn don't appear appears working work works currently current like same remain " +
-    "remains please can will have has had get got being been was were")
-    .split(" "),
-);
-
-export interface RecallPacket {
-  command: string;
-  output: string;
-  /** Lead rows in the packet (all unverified against current disk). */
-  rows: number;
-}
-
-/** Deterministic `remember investigate`-style packet built from the checkpoint. No host paths. */
-export function renderRecallPacket(cp: CuratedCheckpoint): RecallPacket {
-  const words = [...new Set(cp.task.goal.toLowerCase().match(/[a-z][a-z0-9_-]{3,}/g) ?? [])].filter((w) => !STOP.has(w));
-  const query = words.slice(0, 5).join(" ") || "task";
-  const paths = [...new Set([...(cp.task.targets ?? []), ...(cp.task.write_paths ?? [])])].slice(0, 4);
-  const command = [
-    "remember investigate",
-    shellQuote(query),
-    ...paths.map((p) => `--path ${shellQuote(p)}`),
-    "--format table",
-  ].join(" ");
-
-  type Row = { kind: string; evidence: string; prior?: string; text: string };
-  const rows: Row[] = [
-    ...(cp.verified_pitfalls ?? []).map((text) => ({ kind: "pitfall", evidence: "session", text })),
-    ...(cp.verified_invariants ?? []).map((text) => ({ kind: "invariant", evidence: "human", text })),
-    ...(cp.verification_state ?? []).map((x) => ({ kind: "verification", evidence: "session", prior: x.status, text: x.text })),
-  ];
-  if (cp.continuation) {
-    const c = cp.continuation;
-    rows.push({ kind: "task", evidence: "session", text: `${c.goal} | approach: ${c.approach} | next: ${c.next}` });
-  }
-  const count = (k: string) => rows.filter((r) => r.kind === k).length;
-  const lines = [
-    `ok | investigate | ${rows.length} of ${rows.length} rows | curated`,
-    `views: pitfall=${count("pitfall")} invariant=${count("invariant")} task=${count("task")} verification=${count("verification")} decision=none_found_in_scanned_scope(0/0)`,
-    "",
-    "kind | evidence | status | text",
-    ...rows.map(
-      (r) => `${r.kind} | ${r.evidence} | unverified${r.prior ? ` (recorded ${r.prior})` : ""} | ${r.text.replace(/\s+/g, " ")}`,
-    ),
-  ];
-  if (!rows.length) lines.push("(no rows)");
-  const related = [...new Set([...cp.files.map(filePath), ...paths])];
-  if (related.length) lines.push("", `related files: ${related.join(", ")}`);
-  if (cp.baseline_cmd) lines.push(`baseline: ${cp.baseline_cmd}`);
-  lines.push("", "Leads are evidence only — verify against current source before editing.");
-  return { command, output: lines.join("\n"), rows: rows.length };
-}
-
-const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1).trimEnd()}…` : s);
-
 export interface CompileStepsOptions {
   /** Include a bounded `git diff` call in Turn 2 when `repo.dirty` is true. */
   includeGitDiff?: boolean | { maxBytes?: number };
   /** Repo-relative paths to exclude from the Turn 2 git diff (e.g. paths edited in a spliced tail). */
   excludeDiffPaths?: string[];
-  /** "recall": emulate a `remember investigate` lookup before the reads (default "none"). */
-  prelude?: PreludeMode;
   /** Unsliced oversize files that `selectFiles` downgraded to header reads (noted in the closing turn). */
   downgraded?: string[];
 }
@@ -241,20 +172,8 @@ export function compileSteps(
   const steps: Step[] = [];
   const useThink = thinking !== "off";
 
-  const recall = opts?.prelude === "recall";
-
-  // Turn 1: User task + verified human invariants (no raw cites, no past asks). Recall: verbatim goal.
-  steps.push({ user: turn1For(cp, opts?.prelude) });
-
-  // Recall Turn 2: recorded `remember investigate` lookup (never executed in cwd).
-  if (recall) {
-    const pkt = renderRecallPacket(cp);
-    steps.push({
-      ...(useThink ? { think: "Pull prior notes on this first, then check them against the code." } : {}),
-      say: "Recalling prior work on this before touching code.",
-      calls: [{ tool: "bash", args: { command: pkt.command }, recorded: { content: pkt.output } }],
-    });
-  }
+  // Turn 1: User task + verified human invariants (no raw cites, no past asks).
+  steps.push({ user: renderTurn1(cp) });
 
   // Turn 2: Real git state + optional bounded diff + real file reads.
   const diffCalls: Call[] = [];
@@ -281,26 +200,16 @@ export function compileSteps(
     "git status -sb && git log -n 5 --oneline" +
     (treePaths.length ? ` && git ls-files -- ${treePaths.map(shellQuote).join(" ")} | head -n 120` : "");
   const files = cp.files.map(normalizeFileSpec);
-  const filePaths = [...new Set(files.map((f) => f.path))];
   const orientCalls: Call[] = [
     ...(repo.repo ? [{ tool: "bash" as const, args: { command: gitCmd } }] : []),
     ...diffCalls,
     ...files.map(toReadCall),
   ];
   if (orientCalls.length) {
-    const lead = cp.verified_pitfalls?.[0] ?? cp.verified_invariants?.[0];
-    const rationale = recall
-      ? [
-          lead ? `Packet flags: ${clip(lead, 140)}` : "Packet has no pitfalls.",
-          filePaths.length ? `Leads point at ${filePaths.join(", ")}.` : "",
-          "Checking current state on disk.",
-        ].filter(Boolean).join(" ")
-      : undefined;
     steps.push({
       ...(useThink
         ? { think: cp.orient_think ?? "Let me check git status and read the relevant files." }
         : {}),
-      ...(rationale ? { say: rationale } : {}),
       calls: orientCalls,
       expectError: true,
     });

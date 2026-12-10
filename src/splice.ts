@@ -91,6 +91,16 @@ function bridgeUser(opening: Msg, dropped: number, firstTs: unknown): Msg {
   };
 }
 
+/** Zero provider usage: Pi requires usage on every assistant message (footer totals, context estimate). */
+const zeroUsage = () => ({
+  input: 0,
+  output: 0,
+  cacheRead: 0,
+  cacheWrite: 0,
+  totalTokens: 0,
+  cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+});
+
 export interface TailReport {
   orphanedResults: number;
   danglingCalls: number;
@@ -110,8 +120,13 @@ export interface PrepareTailOptions {
   closingText?: string;
   /** Upper bound on tail tokens; drops oldest complete rounds from the front while keeping at least the final round. */
   maxTailTokens?: number;
-  /** Identity stamped on the synthetic closing turn; Pi requires api/provider/model/usage on every assistant message. */
+  /** Identity stamped on the synthetic closing turn and on replayed assistant turns missing api/provider/model. */
   closingIdentity?: { api: string; provider: string; model: string };
+  /**
+   * Zero the parent session's provider `usage` on replayed assistant turns (default true), so a harness
+   * estimating context from the last usage does not anchor a small fork on the large parent.
+   */
+  resetUsage?: boolean;
 }
 
 /**
@@ -188,15 +203,7 @@ export function prepareTail(raw: Msg[], o: PrepareTailOptions): { messages: Msg[
           role: "assistant",
           content: [{ type: "text", text: o.closingText ?? "Continuing." }],
           ...(o.closingIdentity ?? {}),
-          // Pi requires usage on every assistant message (footer totals, context estimate).
-          usage: {
-            input: 0,
-            output: 0,
-            cacheRead: 0,
-            cacheWrite: 0,
-            totalTokens: 0,
-            cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-          },
+          usage: zeroUsage(),
           stopReason: "stop",
           timestamp: typeof last.timestamp === "number" ? last.timestamp + 1 : Date.now(),
         },
@@ -242,7 +249,25 @@ export function prepareTail(raw: Msg[], o: PrepareTailOptions): { messages: Msg[
     }
     report.trimmed += Math.max(0, before - msgs.length);
   }
-  return { messages: msgs, report };
+  return { messages: normalizeAssistants(msgs, o), report };
+}
+
+const missing = (v: unknown) => typeof v !== "string" || !v;
+
+/** Replayed assistant turns: zero parent usage (unless opted out) and backfill missing identity. */
+function normalizeAssistants(msgs: Msg[], o: PrepareTailOptions): Msg[] {
+  const reset = o.resetUsage ?? true;
+  const id = o.closingIdentity;
+  return msgs.map((m) => {
+    if (m.role !== "assistant") return m;
+    return {
+      ...m,
+      ...(id && missing(m.api) ? { api: id.api } : {}),
+      ...(id && missing(m.provider) ? { provider: id.provider } : {}),
+      ...(id && missing(m.model) ? { model: id.model } : {}),
+      ...(reset || !m.usage ? { usage: zeroUsage() } : {}),
+    };
+  });
 }
 
 const normTailPath = (p: unknown) => String(p ?? "").trim().replace(/^\.\//, "");

@@ -1,371 +1,75 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "historic-slice-set.json",
-  "title": "HistoricSliceSet (remember slices)",
-  "description": "Compaction-bounded session slices ranked by hybrid passage retrieval and adaptive floating-depth gating.",
+  "title": "HistoricSliceSet",
+  "description": "Past session spans to rebuild as frozen sessions. Tolerant reader: only fields retcon compiles from are declared; unknown fields are allowed and ignored.",
   "type": "object",
-  "required": [
-    "query",
-    "gate",
-    "slices",
-    "coverage"
-  ],
-  "additionalProperties": false,
+  "required": ["slices"],
+  "additionalProperties": true,
   "properties": {
     "query": {
       "type": "object",
-      "required": [
-        "goal",
-        "paths",
-        "historical_aliases"
-      ],
-      "additionalProperties": false,
+      "additionalProperties": true,
       "properties": {
-        "goal": {
-          "description": "string or null"
-        },
-        "paths": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "historical_aliases": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "symbols": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "symbol_shas": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "errors": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        }
-      }
-    },
-    "gate": {
-      "type": "object",
-      "required": [
-        "mode",
-        "probed",
-        "pairs_scored",
-        "admitted",
-        "stopped_early",
-        "ml_backend"
-      ],
-      "additionalProperties": false,
-      "properties": {
-        "mode": {
-          "enum": [
-            "rerank",
-            "rerank-all",
-            "dense-z",
-            "lexical",
-            "none"
-          ]
-        },
-        "threshold": {
-          "description": "number or null"
-        },
-        "passages_per_slice": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "probed": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "pairs_scored": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "admitted": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "stopped_early": {
-          "type": "boolean"
-        },
-        "ml_backend": {
-          "enum": [
-            "subprocess",
-            "inprocess",
-            "unavailable"
-          ]
-        },
-        "ml_reason": {
-          "description": "string or null"
-        }
+        "goal": { "type": ["string", "null"], "description": "Topic for synthetic Turn 1 and default question." }
       }
     },
     "slices": {
       "type": "array",
-      "items": {
-        "$ref": "#/$defs/slice"
-      }
+      "items": { "$ref": "#/$defs/slice" }
     },
     "coverage": {
-      "type": "object"
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "none_found": { "type": "boolean" }
+      }
     }
   },
   "$defs": {
     "slice": {
       "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "slice_id",
-        "recording_file",
-        "harness",
-        "session",
-        "independent_session",
-        "leaf_entry_id",
-        "index",
-        "start_entry_id",
-        "end_entry_id",
-        "start_kind",
-        "end_kind",
-        "closed",
-        "start_timestamp",
-        "end_timestamp",
-        "est_tokens",
-        "native_branch_eligible",
-        "first_request",
-        "as_of",
-        "files_at_x",
-        "relevance"
-      ],
+      "additionalProperties": true,
+      "required": ["slice_id"],
       "properties": {
-        "slice_id": {
-          "type": "string",
-          "pattern": "^slice:[0-9a-f]{12}$"
-        },
-        "recording_file": {
-          "type": "string",
-          "minLength": 1
-        },
-        "harness": {
-          "description": "string or null"
-        },
-        "session": {
-          "description": "string or null"
-        },
-        "independent_session": {
-          "description": "string or null"
-        },
-        "leaf_entry_id": {
-          "type": "string",
-          "minLength": 1
-        },
-        "index": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "start_entry_id": {
-          "type": "string",
-          "minLength": 1
-        },
-        "end_entry_id": {
-          "type": "string",
-          "minLength": 1
-        },
-        "start_kind": {
-          "enum": [
-            "root",
-            "compaction"
-          ]
-        },
-        "end_kind": {
-          "enum": [
-            "compaction",
-            "clean_stop",
-            "tool_turn_end",
-            "aborted"
-          ]
-        },
-        "closed": {
-          "type": "boolean"
-        },
-        "start_timestamp": {
-          "description": "string or null"
-        },
-        "end_timestamp": {
-          "description": "string or null"
-        },
-        "est_tokens": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "native_branch_eligible": {
-          "type": "boolean"
-        },
-        "first_request": {
-          "type": "string"
-        },
+        "slice_id": { "type": "string", "minLength": 1 },
+        "recording_file": { "type": ["string", "null"], "description": "Session recording; Pi recordings enable native mode and span splicing." },
+        "harness": { "type": ["string", "null"] },
+        "session": { "type": ["string", "null"] },
+        "end_entry_id": { "type": ["string", "null"], "description": "Pi entry the frozen session ends at." },
+        "end_kind": { "enum": ["compaction", "clean_stop", "tool_turn_end", "aborted"], "default": "clean_stop" },
+        "start_timestamp": { "type": ["string", "null"] },
+        "end_timestamp": { "type": ["string", "null"] },
+        "native_branch_eligible": { "type": "boolean", "description": "Optional opt-out (false forces synthetic). Inferred when omitted." },
+        "first_request": { "type": "string" },
         "as_of": {
           "type": "object",
-          "required": [
-            "sha",
-            "basis",
-            "object_resolved",
-            "dirty_paths"
-          ],
-          "additionalProperties": false,
+          "additionalProperties": true,
           "properties": {
-            "sha": {
-              "description": "string or null"
-            },
-            "basis": {
-              "enum": [
-                "witnessed_commit",
-                "timestamp_inferred",
-                "unavailable"
-              ]
-            },
-            "object_resolved": {
-              "type": "boolean"
-            },
-            "reachable_from_head": {
-              "type": "boolean"
-            },
-            "dirty_paths": {
-              "type": "array",
-              "items": {
-                "type": "string"
-              }
-            },
-            "snapshot_missing": {
-              "type": "array",
-              "items": {
-                "type": "string"
-              }
-            }
+            "sha": { "type": ["string", "null"] },
+            "basis": { "enum": ["witnessed_commit", "timestamp_inferred", "unavailable"], "default": "unavailable" },
+            "dirty_paths": { "type": "array", "items": { "type": "string" } }
           }
         },
-        "files_at_x": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "file_snapshots": {
-          "type": "object"
-        },
-        "relevance": {
-          "type": "object",
-          "additionalProperties": false,
-          "required": [
-            "score",
-            "rank",
-            "stage1_rank",
-            "channels",
-            "ranks",
-            "evidence"
-          ],
-          "properties": {
-            "score": {
-              "type": "number"
-            },
-            "rank": {
-              "type": "integer",
-              "minimum": 1
-            },
-            "stage1_rank": {
-              "type": "integer",
-              "minimum": 1
-            },
-            "gate_score": {
-              "type": "number"
-            },
-            "channels": {
-              "type": "object",
-              "description": "specialist name -> raw score"
-            },
-            "ranks": {
-              "type": "object",
-              "description": "specialist name -> 1-based rank"
-            },
-            "evidence": {
-              "type": "array",
-              "items": {
-                "type": "string"
-              }
-            }
-          }
-        },
+        "files_at_x": { "type": "array", "items": { "type": "string" } },
+        "file_snapshots": { "type": "object", "additionalProperties": { "type": "string" } },
+        "summary": { "type": "string", "description": "Condensed transcript (preferred over card.skeleton)." },
         "card": {
           "type": "object",
-          "additionalProperties": false,
-          "required": [
-            "fields",
-            "priors",
-            "skeleton"
-          ],
+          "additionalProperties": true,
           "properties": {
-            "fields": {
-              "type": "object",
-              "additionalProperties": false,
-              "required": [
-                "code",
-                "intent",
-                "rationale"
-              ],
-              "properties": {
-                "code": {
-                  "type": "string"
-                },
-                "intent": {
-                  "type": "string"
-                },
-                "rationale": {
-                  "type": "string"
-                }
-              }
-            },
-            "priors": {
-              "type": "object"
-            },
-            "skeleton": {
-              "type": "string"
-            }
+            "skeleton": { "type": "string" }
           }
         },
         "passages": {
           "type": "array",
           "items": {
             "type": "object",
-            "additionalProperties": false,
-            "required": [
-              "passage_idx",
-              "source_kind",
-              "text"
-            ],
+            "additionalProperties": true,
+            "required": ["text"],
             "properties": {
-              "passage_idx": {
-                "type": "integer",
-                "minimum": 0
-              },
-              "source_kind": {
-                "type": "string"
-              },
-              "text": {
-                "type": "string"
-              },
-              "score": {
-                "type": "number"
-              }
+              "source_kind": { "type": "string" },
+              "text": { "type": "string" }
             }
           }
         }

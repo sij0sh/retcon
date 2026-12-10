@@ -1,4 +1,4 @@
-import { createCodingTools } from "@earendil-works/pi-coding-agent";
+import { buildSessionContext, convertToLlm, createCodingTools, migrateSessionEntries, parseSessionEntries } from "@earendil-works/pi-coding-agent";
 import { readFileSync } from "node:fs";
 import { normalize } from "node:path";
 
@@ -131,12 +131,22 @@ export async function refreshReads(
   return { messages: out, changed };
 }
 
-/** Load message entries from a Pi JSONL session file. */
-export function loadPiMessages(sessionFile: string): Msg[] {
-  return readFileSync(sessionFile, "utf8")
-    .split("\n")
-    .filter(Boolean)
-    .map((line) => JSON.parse(line))
-    .filter((e) => e.type === "message")
-    .map((e) => e.message);
+/**
+ * Pi's model context at `entryId` (default: the file's last entry, i.e. the active leaf) via the Pi SDK:
+ * walks parentId to root (abandoned `/tree` branches excluded); the latest compaction on the path becomes
+ * its summary + kept entries. Converted to LLM roles (summaries → user text).
+ */
+export function loadPiContext(sessionFile: string, entryId?: string): Msg[] {
+  const entries = parseSessionEntries(readFileSync(sessionFile, "utf8")) as any[];
+  migrateSessionEntries(entries);
+  const body = entries.filter((e) => e.type !== "session" && e.id);
+  // buildSessionContext silently falls back to the file's last entry for an unknown id.
+  if (entryId !== undefined && !body.some((e) => e.id === entryId)) throw new Error(`entry ${entryId} not found in ${sessionFile}`);
+  const { messages } = buildSessionContext(body, entryId);
+  return (convertToLlm(messages as any) as Msg[]).map((m) =>
+    typeof m.timestamp === "number" || m.timestamp === undefined ? m : { ...m, timestamp: Date.parse(String(m.timestamp)) },
+  );
 }
+
+/** Active-branch messages of a Pi JSONL session file (branch- and compaction-safe). */
+export const loadPiMessages = (sessionFile: string): Msg[] => loadPiContext(sessionFile);

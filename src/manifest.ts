@@ -39,7 +39,7 @@ export interface FileSlice {
 /** A plain path (whole-file read) or a line-range slice. */
 export type FileSpec = string | FileSlice;
 
-/** Deterministic structural map (e.g. from `remember checkpoint`). */
+/** Deterministic structural map (symbols and tree paths). */
 export interface RepoMap {
   /** Compact symbol outlines: `path: Sym(L1-L2), ...`. Rendered into the closing turn. */
   symbols?: string[];

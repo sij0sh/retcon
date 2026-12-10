@@ -125,6 +125,24 @@ test("splice: synthetic closing turn is a Pi-valid assistant message", () => {
   assert.ok(prepareTail(raw, { dialect: "none" }).messages.at(-1)!.usage);
 });
 
+test("splice: replayed assistant turns get zero usage + backfilled identity; resetUsage:false keeps parent usage", () => {
+  const raw = [...tailRounds(TAIL, 1)];
+  const identity = { api: "openai-completions", provider: "commandcode", model: "m" };
+  const out = prepareTail(raw, { dialect: "plaintext_inject", closingIdentity: identity }).messages.filter((m) => m.role === "assistant");
+  assert.ok(out.length > 1);
+  for (const m of out) {
+    assert.equal(m.usage.totalTokens, 0);
+    assert.equal(m.usage.input, 0);
+    assert.equal(m.provider, identity.provider);
+  }
+  const kept = prepareTail(raw, { dialect: "plaintext_inject", resetUsage: false }).messages.filter((m) => m.role === "assistant");
+  for (const m of kept) assert.deepEqual(m.usage, USAGE);
+  // Existing identity is never overwritten.
+  const own = prepareTail([user("q"), { ...done("a"), provider: "orig" }], { dialect: "none", closingIdentity: identity }).messages.at(-1)!;
+  assert.equal(own.provider, "orig");
+  assert.equal(own.model, identity.model);
+});
+
 test("splice: rebaseMessages is monotonic, after the prefix, never in the future", () => {
   const now = Date.now();
   const out = rebaseMessages(TAIL, now - 5000, now);

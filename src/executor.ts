@@ -144,7 +144,7 @@ export async function executeSteps(
     const calls: ExecutedCall[] = [];
     const planned = (step.calls ?? []).map((c) => ({ ...c, id: newId() }));
     for (const { recorded, ...c } of planned as (Call & { id: string; recorded?: { content: string; isError?: boolean } })[]) {
-      // Recorded calls (recall prelude) replay a fixed result and never touch the workspace.
+      // Recorded calls (e.g. plugin-injected steps) replay a fixed result and never touch the workspace.
       const result: ToolOutcome = recorded
         ? { content: [{ type: "text", text: recorded.content }], isError: Boolean(recorded.isError) }
         : await runner.execute(c as Call, c.id);

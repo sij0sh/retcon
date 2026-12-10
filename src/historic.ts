@@ -1,11 +1,10 @@
-// Historic interrogation: `remember slices` HistoricSliceSet → a frozen session as of a slice's end,
+// Historic interrogation: HistoricSliceSet → a frozen session as of a slice's end,
 // for one-shot Q&A (mount `tools: []`). Never reads the live worktree or runs live commands.
-//  - native (Pi, native_branch_eligible): Pi's own model context at `end_entry_id` (compaction-aware).
-//  - synthetic: Turn 1 framing (+ card skeleton), `files_at_x` read via git/snapshots as of `as_of.sha`,
-//    then the Pi span (if a Pi recording exists) trimmed to `maxTokens`.
-import { buildSessionContext, convertToLlm, migrateSessionEntries, parseSessionEntries } from "@earendil-works/pi-coding-agent";
+//  - native (Pi recording present + end_entry_id): Pi's own model context at `end_entry_id` (compaction-aware).
+//  - synthetic: Turn 1 framing (+ summary/skeleton/passages), `files_at_x` read via git/snapshots as of
+//    `as_of.sha`, then the Pi span (if a Pi recording exists) trimmed to `maxTokens`.
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DEFAULT_MODEL, DEFAULT_PROVIDER, DEFAULT_THINKING } from "./defaults.ts";
@@ -15,52 +14,25 @@ import { executeSteps, gitSnapshotRunner, historicText, repoPath, type GitSnapsh
 import type { Call, Step } from "./ir.ts";
 import { DEFAULT_MAX_READ_BYTES, DEFAULT_MAX_SINGLE_FILE_BYTES, HEADER_LINES, type FileSlice, type ThinkingLevel } from "./manifest.ts";
 import { runHook, type PluginContext, type RetconPlugin } from "./plugins.ts";
-import { approxTokens, type Msg } from "./prune.ts";
+import { approxTokens, loadPiContext, type Msg } from "./prune.ts";
 import type { CompileTarget } from "./session.ts";
 import { pairIntegrity, prepareTail, rebaseMessages, type TailReport } from "./splice.ts";
 import {
   type AsOfBasis,
-  type GateMode,
-  type HistoricGate,
   type HistoricPassage,
   type HistoricSlice,
   type HistoricSliceSet,
-  type MlBackend,
+  resolveSlice,
   type SliceEndKind,
-  type SliceStartKind,
   validateHistoricSliceSet,
 } from "./historic-contract.ts";
 
-export {
-  type AsOfBasis,
-  type GateMode,
-  type HistoricGate,
-  type HistoricPassage,
-  type HistoricSlice,
-  type HistoricSliceSet,
-  type MlBackend,
-  type SliceEndKind,
-  type SliceStartKind,
-  validateHistoricSliceSet,
-};
+export { type AsOfBasis, type HistoricPassage, type HistoricSlice, type HistoricSliceSet, type SliceEndKind, validateHistoricSliceSet };
 
 // ---------------------------------------------------------------- loaders
 
-/**
- * Pi's model context exactly as it stood at `entryId` (walks parentId to root; latest compaction on the
- * path becomes its summary + kept entries), converted to LLM roles (summaries → user text).
- */
-export function loadPiContextAt(sessionFile: string, entryId: string): Msg[] {
-  const entries = parseSessionEntries(readFileSync(sessionFile, "utf8")) as any[];
-  migrateSessionEntries(entries);
-  const body = entries.filter((e) => e.type !== "session" && e.id);
-  // buildSessionContext silently falls back to the file's last entry for an unknown id.
-  if (!body.some((e) => e.id === entryId)) throw new Error(`entry ${entryId} not found in ${sessionFile}`);
-  const { messages } = buildSessionContext(body, entryId);
-  return (convertToLlm(messages as any) as Msg[]).map((m) =>
-    typeof m.timestamp === "number" || m.timestamp === undefined ? m : { ...m, timestamp: Date.parse(String(m.timestamp)) },
-  );
-}
+/** Pi's model context exactly as it stood at `entryId` (see `loadPiContext`). */
+export const loadPiContextAt = (sessionFile: string, entryId: string): Msg[] => loadPiContext(sessionFile, entryId);
 
 export interface SelectHistoricFilesResult {
   selected: FileSlice[];
@@ -117,11 +89,12 @@ const short = (sha: string | null | undefined) => (sha ? sha.slice(0, 12) : null
 /** Files dirty at X whose exact text is not in `file_snapshots` (reads show the anchor commit instead). */
 export function unsnapshotted(slice: HistoricSlice): string[] {
   const snaps = slice.file_snapshots ?? {};
-  return slice.as_of.dirty_paths.filter((p) => snaps[p] === undefined);
+  return (slice.as_of?.dirty_paths ?? []).filter((p) => snaps[p] === undefined);
 }
 
 /** Closing assistant text: what point in time is loaded, and how trustworthy the file state is. */
-export function historicClosing(slice: HistoricSlice): string {
+export function historicClosing(raw: HistoricSlice): string {
+  const slice = resolveSlice(raw);
   const when = slice.end_timestamp ?? "an unknown time";
   const anchor = slice.as_of.sha
     ? `commit ${short(slice.as_of.sha)}${slice.as_of.basis === "timestamp_inferred" ? " (inferred from time)" : ""}`
@@ -143,7 +116,10 @@ export function historicPrompt(slice: HistoricSlice, question: string): string {
   ].join("\n");
 }
 
-function turn1(slice: HistoricSlice, goal: string, reads: boolean): string {
+/** Condensed transcript: `summary`, else legacy `card.skeleton`. */
+const summaryText = (slice: HistoricSlice) => slice.summary || slice.card?.skeleton || undefined;
+
+function turn1(slice: ReturnType<typeof resolveSlice>, goal: string, reads: boolean): string {
   const span = `${slice.start_timestamp ?? "?"} → ${slice.end_timestamp ?? "?"}`;
   const head = [
     `Historical session ${slice.session ?? slice.slice_id} (${slice.harness ?? "unknown harness"}), ${span}${slice.end_kind === "aborted" ? ", aborted" : ""}.`,
@@ -151,10 +127,11 @@ function turn1(slice: HistoricSlice, goal: string, reads: boolean): string {
   ];
   if (slice.first_request) head.push(`Original request: ${slice.first_request}`);
   const parts = [head.join("\n")];
-  if (slice.card?.skeleton) parts.push(`Recorded session (condensed transcript):\n${slice.card.skeleton}`);
+  const summary = summaryText(slice);
+  if (summary) parts.push(`Recorded session (condensed transcript):\n${summary}`);
   else if (slice.passages?.length) {
     parts.push(
-      `Recorded session (relevant excerpts):\n${slice.passages.map((p) => `[${p.source_kind}] ${p.text}`).join("\n\n")}`,
+      `Recorded session (relevant excerpts):\n${slice.passages.map((p) => (p.source_kind ? `[${p.source_kind}] ${p.text}` : p.text)).join("\n\n")}`,
     );
   }
   if (reads) parts.push(`Read the repository as of ${slice.as_of.sha ? `commit ${short(slice.as_of.sha)}` : "that point"}.`);
@@ -171,7 +148,7 @@ export interface HistoricCompileRequest {
   /** Topic for synthetic Turn 1 (HistoricSliceSet.query.goal). */
   goal?: string | null;
   target?: CompileTarget;
-  /** auto (default): native when Pi + native_branch_eligible + recording present; else synthetic. */
+  /** auto (default): native when a Pi recording + end_entry_id are present (and `native_branch_eligible` is not false); else synthetic. */
   mode?: HistoricMode;
   /** Cap on recorded conversation tokens (native context, or the Pi span in synthetic mode; default 40k there). */
   maxTokens?: number;
@@ -211,8 +188,14 @@ export interface HistoricCompileResult {
 const DEFAULT_SPAN_TOKENS = 40_000;
 const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
 
+/** Pi recording on disk for this slice (the precondition for native mode and span splicing). */
+function piRecording(slice: HistoricSlice): string | undefined {
+  const f = slice.recording_file;
+  return slice.harness === "pi" && typeof f === "string" && f && slice.end_entry_id && existsSync(f) ? f : undefined;
+}
+
 export async function compileHistoricSlice(req: HistoricCompileRequest): Promise<HistoricCompileResult> {
-  const slice = req.slice;
+  const slice = resolveSlice(req.slice);
   const t = req.target ?? {};
   const provider = t.provider ?? DEFAULT_PROVIDER;
   const model = t.model ?? DEFAULT_MODEL;
@@ -225,11 +208,13 @@ export async function compileHistoricSlice(req: HistoricCompileRequest): Promise
   const closing = historicClosing(slice);
   const warnings: string[] = [];
 
-  const piFile = slice.harness === "pi" && existsSync(slice.recording_file);
-  const canNative = piFile && slice.native_branch_eligible;
+  const piFile = piRecording(slice);
+  const endId = slice.end_entry_id as string;
+  const canNative = Boolean(piFile) && slice.native_branch_eligible !== false;
   const requested = req.mode ?? "auto";
   if (requested === "native" && !canNative) {
-    throw new Error(`${slice.slice_id}: not native-eligible (harness ${slice.harness}, eligible ${slice.native_branch_eligible}, recording ${piFile ? "present" : "missing"})`);
+    const why = !piFile ? "no Pi recording with end_entry_id on disk" : "native_branch_eligible is false";
+    throw new Error(`${slice.slice_id}: not native-eligible (harness ${slice.harness}; ${why})`);
   }
   const mode: "native" | "synthetic" = requested === "synthetic" || !canNative ? "synthetic" : "native";
 
@@ -241,13 +226,13 @@ export async function compileHistoricSlice(req: HistoricCompileRequest): Promise
   if (!Number.isFinite(startMs)) startMs = Date.now() - 3600e3;
 
   if (mode === "native") {
-    const prepared = prepareTail(loadPiContextAt(slice.recording_file, slice.end_entry_id), {
+    const prepared = prepareTail(loadPiContext(piFile!, endId), {
       dialect: tailDialect, prune: "historic", maxTailTokens: req.maxTokens, closingText: closing,
       closingIdentity: { api, provider, model },
     });
     tailReport = prepared.report;
     messages = prepared.messages;
-    if (!messages.length) throw new Error(`${slice.slice_id}: no complete turn survives up to ${slice.end_entry_id}`);
+    if (!messages.length) throw new Error(`${slice.slice_id}: no complete turn survives up to ${endId}`);
     recorded = messages.length;
     if (typeof messages[0].timestamp === "number") startMs = messages[0].timestamp;
   } else {
@@ -261,7 +246,7 @@ export async function compileHistoricSlice(req: HistoricCompileRequest): Promise
     // Recorded Pi span first: the prefix's closing turn depends on whether one follows.
     let span: Msg[] = [];
     if (piFile) {
-      const prepared = prepareTail(loadPiContextAt(slice.recording_file, slice.end_entry_id), {
+      const prepared = prepareTail(loadPiContext(piFile, endId), {
         dialect: tailDialect, prune: "historic", maxTailTokens: req.maxTokens ?? DEFAULT_SPAN_TOKENS, closingText: closing,
         closingIdentity: { api, provider, model },
       });
@@ -279,12 +264,12 @@ export async function compileHistoricSlice(req: HistoricCompileRequest): Promise
     const executed = await executeSteps(await runHook(req.plugins, "steps", steps, ctx), gitSnapshotRunner(frozen));
     const prefix = dialect.shape(executed, { provider, model, thinking, api, startMs });
     span = rebaseMessages(span, prefix.at(-1)?.timestamp ?? startMs);
-    if (!span.length && !slice.card && !slice.passages?.length) {
-      warnings.push("no recorded conversation in the slice (non-Pi harness, no --cards): rationale is not evidenced; rerun `remember slices --cards`");
+    if (!span.length && !summaryText(slice) && !slice.passages?.length) {
+      warnings.push("no recorded conversation in slice (supply summary, card.skeleton, or passages for non-Pi recordings): rationale is not evidenced");
     }
     messages = [...prefix, ...span];
   }
-  if (unsnapshotted(slice).length) warnings.push(`dirty at X without snapshot (rerun with --export-snapshots): ${unsnapshotted(slice).join(", ")}`);
+  if (unsnapshotted(slice).length) warnings.push(`dirty paths at snapshot time have no file_snapshots entry: ${unsnapshotted(slice).join(", ")}`);
 
   messages = await runHook(req.plugins, "messages", messages, ctx);
   const integ = pairIntegrity(messages);
@@ -297,7 +282,7 @@ export async function compileHistoricSlice(req: HistoricCompileRequest): Promise
   const outDir = req.outDir ?? mkdtempSync(join(tmpdir(), "retcon-historic-"));
   const emitted = emitter.emit(messages, {
     cwd: req.cwd, outDir, provider, model, thinking, startMs,
-    parentSession: piFile ? slice.recording_file : undefined,
+    parentSession: piFile,
   });
   const dropFiles = temp && format === "jsonl";
   if (dropFiles) rmSync(outDir, { recursive: true, force: true });
@@ -326,13 +311,15 @@ export async function compileHistoricSlice(req: HistoricCompileRequest): Promise
 }
 
 export interface HistoricSetResult {
-  query: HistoricSliceSet["query"];
-  gate: HistoricSliceSet["gate"];
-  /** remember found nothing relevant (`coverage.none_found` or no slices): no sessions compiled. */
+  query: { goal: string | null };
+  /** Producer matched nothing (`coverage.none_found` or no slices): no sessions compiled. */
   noneFound: boolean;
   /** Oldest → newest by end_timestamp, for a chronological reduce. */
   results: HistoricCompileResult[];
 }
+
+/** Filesystem-safe dir name for an arbitrary slice id (`slice:abc` → `slice_abc`). */
+const sliceDir = (id: string) => id.replace(/[^\w.-]/g, "_").replace(/^\.+/, "_") || "_";
 
 /** Compile every slice of a set, oldest first. Per-slice files go to `<outDir>/<slice id>/`. */
 export async function compileHistoricSliceSet(
@@ -340,14 +327,15 @@ export async function compileHistoricSliceSet(
   opts: Omit<HistoricCompileRequest, "slice" | "goal">,
 ): Promise<HistoricSetResult> {
   const set = validateHistoricSliceSet(raw);
-  const noneFound = set.coverage.none_found === true || !set.slices.length;
+  const noneFound = set.coverage?.none_found === true || !set.slices.length;
+  const goal = set.query?.goal ?? null;
   const ordered = [...set.slices].sort((a, b) => (a.end_timestamp ?? "").localeCompare(b.end_timestamp ?? "") || a.slice_id.localeCompare(b.slice_id));
   const results: HistoricCompileResult[] = [];
   for (const slice of noneFound ? [] : ordered) {
     results.push(await compileHistoricSlice({
-      ...opts, slice, goal: set.query.goal,
-      outDir: opts.outDir ? join(opts.outDir, slice.slice_id.replace(":", "_")) : undefined,
+      ...opts, slice, goal,
+      outDir: opts.outDir ? join(opts.outDir, sliceDir(slice.slice_id)) : undefined,
     }));
   }
-  return { query: set.query, gate: set.gate, noneFound, results };
+  return { query: { goal }, noneFound, results };
 }

@@ -1,7 +1,0 @@
-{
-  "query": { "goal": null, "paths": [], "historical_aliases": [] },
-  "gate": { "mode": "none", "probed": 0, "pairs_scored": 0, "admitted": 0, "stopped_early": false, "ml_backend": "unavailable" },
-  "slices": [],
-  "coverage": { "none_found": true },
-  "unknown_field": true
-}

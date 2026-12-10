@@ -10,6 +10,7 @@ import {
   gitSnapshotRunner,
   historicPrompt,
   loadPiContextAt,
+  loadPiMessages,
   prepareTail,
   validateHistoricSliceSet,
   type HistoricSlice,
@@ -85,32 +86,41 @@ test("historic: golden fixtures — valid-* pass, invalid-* fail", () => {
     if (f.startsWith("valid-")) assert.doesNotThrow(() => validateHistoricSliceSet(load(f)), f);
     else assert.throws(() => validateHistoricSliceSet(load(f)), /Invalid HistoricSliceSet/, f);
   }
-  assert.throws(() => validateHistoricSliceSet(load("invalid-unknown-field.json")), /unknown_field: unknown field/);
-  assert.throws(() => validateHistoricSliceSet({ ...load("valid-minimal.json"), schema_version: 2 }), /schema_version: unknown field/);
+  assert.throws(() => validateHistoricSliceSet(load("invalid-missing-slice-id.json")), /slice_id: required/);
+  assert.throws(() => validateHistoricSliceSet({}), /slices: required/);
 });
 
-test("historic: validator accepts exactly the schema's fields", () => {
-  const schema = JSON.parse(readFileSync(join(SCHEMAS, "historic-slice-set.json"), "utf8"));
+test("historic: tolerant reader — minimal payload and unknown producer fields both accepted", () => {
+  assert.doesNotThrow(() => validateHistoricSliceSet({ slices: [{ slice_id: "s1", summary: "..." }] }));
   const full = load("valid-full.json");
-  const def = schema.$defs.slice;
-  assert.deepEqual(Object.keys(schema.properties).sort(), Object.keys(full).sort());
-  assert.deepEqual(Object.keys(def.properties).sort(), Object.keys(full.slices[0]).sort());
-  assert.deepEqual(Object.keys(schema.properties.query.properties).sort(), Object.keys(full.query).sort());
-  assert.deepEqual(Object.keys(schema.properties.gate.properties).sort(), Object.keys(full.gate).sort());
-  assert.deepEqual(Object.keys(def.properties.as_of.properties).sort(), Object.keys(full.slices[0].as_of).sort());
-  assert.deepEqual(Object.keys(def.properties.relevance.properties).sort(), Object.keys(full.slices[0].relevance).sort());
-  assert.deepEqual(Object.keys(def.properties.passages.items.properties).sort(), Object.keys(full.slices[0].passages[0]).sort());
-  for (const k of def.required) {
-    const s = structuredClone(full);
-    delete s.slices[0][k];
-    assert.throws(() => validateHistoricSliceSet(s), new RegExp(`${k}: required`), k);
-  }
-  for (const k of schema.properties.gate.required) {
-    const s = structuredClone(full);
-    delete s.gate[k];
-    assert.throws(() => validateHistoricSliceSet(s), new RegExp(`gate\\.${k}: required`), k);
-  }
-  assert.deepEqual(def.properties.end_kind.enum, ["compaction", "clean_stop", "tool_turn_end", "aborted"]);
+  const extra = {
+    ...full,
+    schema_version: 9,
+    gate: { ...full.gate, ml_backend: "brand-new-backend", new_metric: 1 },
+    slices: [{ ...full.slices[0], relevance: { anything: true }, novel_field: [1, 2] }],
+  };
+  assert.doesNotThrow(() => validateHistoricSliceSet(extra));
+  // Fields retcon reads are still type-checked when present.
+  assert.throws(() => validateHistoricSliceSet({ slices: [{ slice_id: "s1", files_at_x: "app.py" }] }), /files_at_x: expected string\[\]/);
+  assert.throws(() => validateHistoricSliceSet({ slices: [{ slice_id: "s1", passages: [{ score: 1 }] }] }), /passages\[0\]\.text: required/);
+  const schema = JSON.parse(readFileSync(join(SCHEMAS, "historic-slice-set.json"), "utf8"));
+  assert.deepEqual(schema.required, ["slices"]);
+  assert.deepEqual(schema.$defs.slice.required, ["slice_id"]);
+  assert.equal(schema.additionalProperties, true);
+  assert.deepEqual(schema.$defs.slice.properties.end_kind.enum, ["compaction", "clean_stop", "tool_turn_end", "aborted"]);
+});
+
+test("historic: bare slice compiles synthetic with defaults (summary as transcript, no reads)", async () => {
+  const { dir } = repo();
+  const out = await compileHistoricSliceSet(load("valid-bare.json"), { cwd: dir, target: { harness: "messages" }, format: "jsonl" });
+  assert.equal(out.noneFound, false);
+  assert.deepEqual(out.query, { goal: null });
+  const r = out.results[0];
+  assert.equal(r.mode, "synthetic");
+  assert.equal(r.endKind, "clean_stop");
+  assert.deepEqual(r.asOf, { sha: null, basis: "unavailable" });
+  assert.equal(r.warnings.length, 0);
+  assert.match(r.jsonl!, /condensed transcript[\s\S]*fix the widget deadlock/);
 });
 
 test("historic: gitSnapshotRunner reads as of sha / snapshot, never live disk; bash is git-at-sha only", async () => {
@@ -144,6 +154,12 @@ test("historic: loadPiContextAt follows the leaf's branch and Pi's compaction vi
   assert.throws(() => loadPiContextAt(file, "nope"), /not found/);
 });
 
+test("prune: loadPiMessages walks only the active leaf's branch (no abandoned /tree siblings)", () => {
+  const texts = loadPiMessages(piSession()).map(text);
+  assert.deepEqual(texts.slice(-2), ["abandoned branch", "abandoned answer"]);
+  assert.ok(!texts.some((t) => /DeadlockError|init lock\./.test(t)), "sibling branch excluded");
+});
+
 test("historic: prepareTail 'historic' keeps errored retries; 'live' drops them; closingText closes toolResult ends", () => {
   const ctx = loadPiContextAt(piSession(), "a2");
   const errs = (ms: Msg[]) => ms.filter((m) => m.role === "toolResult" && m.isError).length;
@@ -158,7 +174,7 @@ test("historic: native compile = Pi context at end_entry_id, ends on assistant s
   const file = piSession();
   const res = await compileHistoricSlice({
     cwd: dir,
-    slice: slice({ recording_file: file, end_entry_id: "a2", leaf_entry_id: "a2", as_of: { sha, basis: "witnessed_commit", object_resolved: true, dirty_paths: [] } }),
+    slice: slice({ recording_file: file, end_entry_id: "a2", as_of: { sha, basis: "witnessed_commit", dirty_paths: [] } }),
     target: { harness: "messages" },
     format: "jsonl",
   });
@@ -173,7 +189,7 @@ test("historic: native compile = Pi context at end_entry_id, ends on assistant s
 
 test("historic: synthetic compile — frozen reads, card skeleton, Pi span, unsnapshotted dirty paths flagged", async () => {
   const { dir, sha } = repo();
-  const asOf = { sha, basis: "witnessed_commit" as const, object_resolved: true, dirty_paths: ["app.py"] };
+  const asOf = { sha, basis: "witnessed_commit" as const, dirty_paths: ["app.py"] };
   // Non-Pi harness: no recording to splice; card skeleton is the only conversation evidence.
   const cc = await compileHistoricSlice({
     cwd: dir,
@@ -188,7 +204,7 @@ test("historic: synthetic compile — frozen reads, card skeleton, Pi span, unsn
   assert.ok(msgs.some((m) => m.role === "tool" && /return 1/.test(m.content)), "read as of sha");
   assert.ok(!JSON.stringify(msgs).includes("LIVE"), "never live disk");
   assert.match(msgs.at(-1).content, /Uncommitted at that point, shown as of the commit instead: app\.py/);
-  assert.ok(cc.warnings.some((w) => /export-snapshots/.test(w)));
+  assert.ok(cc.warnings.some((w) => /no file_snapshots entry/.test(w)));
   assert.deepEqual(cc.files, ["app.py"]);
 
   // With the snapshot the dirty file reads exactly as at X, and no warning.
@@ -238,7 +254,7 @@ test("historic: set — none_found compiles nothing; slices compiled oldest firs
   assert.equal(none.noneFound, true);
   assert.equal(none.results.length, 0);
 
-  const base = slice({ harness: "claude-code", native_branch_eligible: false, as_of: { sha, basis: "witnessed_commit", object_resolved: true, dirty_paths: [] } });
+  const base = slice({ harness: "claude-code", native_branch_eligible: false, as_of: { sha, basis: "witnessed_commit", dirty_paths: [] } });
   const set: HistoricSliceSet = {
     ...load("valid-full.json"),
     slices: [

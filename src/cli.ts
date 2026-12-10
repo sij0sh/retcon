@@ -5,7 +5,6 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { writeForkedSession } from "./emitters/index.ts";
 import { validateCheckpoint, type CuratedCheckpoint, type PromptStyle, type ThinkingLevel } from "./manifest.ts";
-import type { PreludeMode } from "./ir.ts";
 import { compileHistoricSliceSet, historicPrompt, validateHistoricSliceSet, type HistoricMode } from "./historic.ts";
 import { createRetconServer } from "./serve.ts";
 import { compileSession } from "./session.ts";
@@ -23,8 +22,8 @@ const USAGE = `Usage:
   retcon compile --cwd <dir> [--checkpoint <file> | --goal <text> --files a,b] [--baseline <cmd>] [--thinking off|low|high|max] [--prompt-style plain|contract|prose]
                  [--max-single-file-bytes <n>]
                  [--harness pi|messages] [--dialect deepseek|signed|instruct] [--provider <p>] [--model <m>] [--out-dir <dir>] [--stdout | --json]
-                 [--prelude none|recall] [--prefix-thinking off|low|high|max] [--prefix-provider <p>] [--prefix-model <m>]
-  retcon historic --cwd <dir> [--slices <file> | stdin HistoricSliceSet] [--slice-id slice:<hex>] [--mode auto|native|synthetic]
+                 [--prefix-thinking off|low|high|max] [--prefix-provider <p>] [--prefix-model <m>]
+  retcon historic --cwd <dir> [--slices <file> | stdin HistoricSliceSet] [--slice-id <id>] [--mode auto|native|synthetic]
                  [--max-tokens <n>] [--question <text>] [--harness pi|messages] [--dialect ...] [--provider <p>] [--model <m>] [--thinking ...]
                  [--out-dir <dir>] [--stdout]
   retcon prune <session.jsonl> --cwd <dir> [--out-dir <dir>] [--refresh] [--keep-paths a,b] [--json]
@@ -32,7 +31,6 @@ const USAGE = `Usage:
   retcon serve [--port 7433] [--host 127.0.0.1]`;
 
 const PROMPT_STYLES: PromptStyle[] = ["plain", "contract", "prose"];
-const PRELUDES: PreludeMode[] = ["none", "recall"];
 
 const argv = process.argv.slice(2);
 const cmd = argv[0];
@@ -62,13 +60,6 @@ function withPromptStyle(cp: CuratedCheckpoint): CuratedCheckpoint {
     ...(single ? { maxSingleFileBytes: Number(single) } : {}),
   };
   return style || single ? validateCheckpoint({ ...cp, options }) : cp;
-}
-
-function prelude(): PreludeMode | undefined {
-  const raw = opt("prelude");
-  if (raw === undefined) return undefined;
-  if (!PRELUDES.includes(raw as PreludeMode)) throw new Error(`Unknown --prelude ${raw} (expected ${PRELUDES.join("|")})`);
-  return raw as PreludeMode;
 }
 
 function readCheckpoint(): CuratedCheckpoint {
@@ -118,7 +109,6 @@ async function main() {
       checkpoint,
       outDir,
       format: stdout ? "jsonl" : "file",
-      prelude: prelude(),
       target: {
         harness: cmd === "start" ? "pi" : (opt("harness") as any),
         provider: opt("provider"),
@@ -142,7 +132,7 @@ async function main() {
 
   if (cmd === "historic") {
     const file = opt("slices");
-    if (!file && process.stdin.isTTY) throw new Error("Supply --slices <file> or pipe `remember slices` JSON on stdin");
+    if (!file && process.stdin.isTTY) throw new Error("Supply --slices <file> or pipe a HistoricSliceSet JSON on stdin");
     const set = validateHistoricSliceSet(JSON.parse(readFileSync(file ?? 0, "utf8")));
     const mode = (opt("mode") ?? "auto") as HistoricMode;
     if (!["auto", "native", "synthetic"].includes(mode)) throw new Error(`Unknown --mode ${mode} (expected auto|native|synthetic)`);
@@ -160,18 +150,18 @@ async function main() {
         dialect: opt("dialect"),
       },
     };
-    const question = opt("question") ?? set.query.goal ?? undefined;
+    const question = opt("question") ?? set.query?.goal ?? undefined;
     const id = opt("slice-id");
     const slices = id ? set.slices.filter((s) => s.slice_id === id) : set.slices;
     if (id && !slices.length) throw new Error(`${id} not in HistoricSliceSet`);
     const batch = await compileHistoricSliceSet({ ...set, slices }, opts);
     for (const r of batch.results) for (const w of r.warnings) console.error(`retcon: ${r.sliceId}: warning: ${w}`);
-    if (batch.noneFound) console.error("retcon: remember found no relevant slices (none_found)");
+    if (batch.noneFound) console.error("retcon: no slices to compile");
     const bySlice = new Map(set.slices.map((s) => [s.slice_id, s]));
     const results = batch.results.map((r) => ({ ...r, ...(question ? { prompt: historicPrompt(bySlice.get(r.sliceId)!, question) } : {}) }));
     // --stdout: one JSON line per slice ({sliceId, ..., jsonl}) so a fan-out runner can stream them.
     if (stdout) for (const r of results) process.stdout.write(JSON.stringify(r) + "\n");
-    else console.log(JSON.stringify({ query: batch.query, gate: batch.gate, noneFound: batch.noneFound, results }, null, 2));
+    else console.log(JSON.stringify({ query: batch.query, noneFound: batch.noneFound, results }, null, 2));
     return;
   }
 
