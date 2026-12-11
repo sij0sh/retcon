@@ -1,5 +1,6 @@
-import { closeSync, existsSync, openSync, readFileSync, readSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { closeSync, existsSync, openSync, readFileSync, readSync, realpathSync, statSync } from "node:fs";
+import { isAbsolute, posix, relative, resolve } from "node:path";
+import { RetconError } from "./errors.ts";
 
 export type ThinkingLevel = "off" | "low" | "high" | "max";
 
@@ -125,6 +126,46 @@ export const HEADER_LINES = 100;
 export const filePath = (f: FileSpec): string => (typeof f === "string" ? f : f.path);
 export const normalizeFileSpec = (f: FileSpec): FileSlice => (typeof f === "string" ? { path: f } : f);
 
+/** Repo-relative POSIX path, or throws PATH_ESCAPE for absolute, NUL, drive, or escaping paths. */
+export function repoPath(raw: string): string {
+  const s = String(raw ?? "");
+  if (s.includes("\0") || /^[A-Za-z]:/.test(s)) {
+    throw new RetconError("PATH_ESCAPE", `invalid repo path: ${raw}`);
+  }
+  const p = posix.normalize(s.replace(/\\/g, "/")).replace(/^\.\//, "");
+  if (!p || p === "." || p === ".." || p.startsWith("../") || p.startsWith("/")) {
+    throw new RetconError("PATH_ESCAPE", `path escapes workspace root: ${raw}`);
+  }
+  return p;
+}
+
+/**
+ * Resolves `raw` inside `cwd` and verifies that neither lexical resolution nor symlinks
+ * escape `cwd`. Pass precomputed `cwdReal` inside loops to avoid repeated `realpathSync(cwd)`.
+ */
+export function resolveContainedPath(
+  cwd: string,
+  raw: string,
+  cwdReal?: string,
+): { rel: string; full: string } {
+  const rel = repoPath(raw);
+  const rootAbs = resolve(cwd);
+  const full = resolve(rootAbs, rel);
+  const lexicalRel = relative(rootAbs, full);
+  if (!lexicalRel || lexicalRel.startsWith("..") || isAbsolute(lexicalRel)) {
+    throw new RetconError("PATH_ESCAPE", `path escapes workspace root: ${raw}`);
+  }
+  if (existsSync(full)) {
+    const rootReal = cwdReal ?? realpathSync(rootAbs);
+    const targetReal = realpathSync(full);
+    const realRel = relative(rootReal, targetReal);
+    if (!realRel || realRel.startsWith("..") || isAbsolute(realRel)) {
+      throw new RetconError("PATH_ESCAPE", `symlink escapes workspace root: ${raw}`);
+    }
+  }
+  return { rel, full };
+}
+
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v);
 
@@ -173,7 +214,7 @@ export function validateCheckpoint(raw: unknown): CuratedCheckpoint {
     ],
     ["schema_version", "task", "recommended_thinking", "files", "closing_anchor"],
   );
-  if (!cp) throw new Error(`Invalid checkpoint: ${errs.join("; ")}`);
+  if (!cp) throw new RetconError("INVALID_CHECKPOINT", `Invalid checkpoint: ${errs.join("; ")}`);
   if (cp.schema_version !== 2) errs.push(`schema_version: expected 2, got ${JSON.stringify(cp.schema_version)}`);
 
   if (cp.repo !== undefined) {
@@ -271,7 +312,7 @@ export function validateCheckpoint(raw: unknown): CuratedCheckpoint {
       oneOf(o.prompt_style, "options.prompt_style", STYLES);
     }
   }
-  if (errs.length) throw new Error(`Invalid checkpoint: ${errs.join("; ")}`);
+  if (errs.length) throw new RetconError("INVALID_CHECKPOINT", `Invalid checkpoint: ${errs.join("; ")}`);
   return raw as CuratedCheckpoint;
 }
 
@@ -285,6 +326,8 @@ function sliceBytes(full: string, offset = 1, limit?: number): number {
 export interface SelectFilesResult {
   selected: FileSlice[];
   omitted: string[];
+  /** Paths blocked for escaping `cwd` (lexical traversal, absolute path, or external symlink). */
+  rejected: string[];
   /** Unsliced files over the per-file cap, read as a `HEADER_LINES` header instead. */
   downgraded: string[];
   bytes: number;
@@ -304,23 +347,36 @@ export function selectFiles(
 ): SelectFilesResult {
   const selected: FileSlice[] = [];
   const omitted: string[] = [];
+  const rejected: string[] = [];
   const downgraded: string[] = [];
   const seen = new Set<string>();
   const whole = new Set<string>();
   const cap = maxSingleFileBytes;
+  const cwdReal = existsSync(cwd) ? realpathSync(resolve(cwd)) : resolve(cwd);
   let used = 0;
   const omit = (p: string) => {
     if (!omitted.includes(p) && !selected.some((s) => s.path === p)) omitted.push(p);
   };
 
   for (const spec of files.map(normalizeFileSpec)) {
-    const path = spec.path?.trim().replace(/^\.\//, "");
-    if (!path || whole.has(path)) continue;
+    const rawPath = spec.path?.trim();
+    if (!rawPath) continue;
+    let path: string;
+    let full: string;
+    try {
+      const resolved = resolveContainedPath(cwd, rawPath, cwdReal);
+      path = resolved.rel;
+      full = resolved.full;
+    } catch {
+      if (!rejected.includes(rawPath)) rejected.push(rawPath);
+      omit(rawPath);
+      continue;
+    }
+    if (whole.has(path)) continue;
     const sliced = spec.offset !== undefined || spec.limit !== undefined;
     const key = `${path}:${spec.offset ?? ""}:${spec.limit ?? ""}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    const full = join(cwd, path);
     if (!existsSync(full) || !statSync(full).isFile() || isBinaryFile(full)) {
       omit(path);
       continue;
@@ -353,5 +409,5 @@ export function selectFiles(
     selected.push(entry);
     used += cost;
   }
-  return { selected, omitted, downgraded, bytes: used };
+  return { selected, omitted, rejected, downgraded, bytes: used };
 }

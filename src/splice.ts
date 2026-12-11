@@ -342,7 +342,7 @@ const normTailPath = (p: unknown) => String(p ?? "").trim().replace(/^\.\//, "")
  */
 export async function refreshTailReads(
   msgs: Msg[],
-  opts: { cwd: string; runner?: WorkspaceRunner },
+  opts: { cwd: string; runner?: WorkspaceRunner; signal?: AbortSignal; commandTimeoutMs?: number },
 ): Promise<{ messages: Msg[]; changed: string[] }> {
   const ps = pairs(msgs);
   const refreshable = new Map<string, (typeof ps)[number]>();
@@ -357,7 +357,7 @@ export async function refreshTailReads(
   }
   if (!refreshable.size) return { messages: msgs, changed: [] };
 
-  const runner = opts.runner ?? piRunner(opts.cwd);
+  const runner = opts.runner ?? piRunner(opts.cwd, { commandTimeoutMs: opts.commandTimeoutMs });
   const changed: string[] = [];
   const out: Msg[] = [];
   for (const m of msgs) {
@@ -366,7 +366,7 @@ export async function refreshTailReads(
       out.push(m);
       continue;
     }
-    const r = await runner.execute({ tool: "read", args: p.args }, p.id);
+    const r = await runner.execute({ tool: "read", args: p.args }, p.id, opts.signal);
     if (r.isError) {
       out.push(m);
       continue;

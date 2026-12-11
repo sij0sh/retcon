@@ -1,6 +1,8 @@
 import { buildSessionContext, convertToLlm, createCodingTools, migrateSessionEntries, parseSessionEntries } from "@earendil-works/pi-coding-agent";
 import { readFileSync } from "node:fs";
 import { normalize } from "node:path";
+import { RetconError } from "./errors.ts";
+import { resolveContainedPath } from "./manifest.ts";
 
 export type Msg = Record<string, any>;
 
@@ -106,27 +108,67 @@ export function uncitedIds(msgs: Msg[], keepPaths: string[]): Set<string> {
   return drop;
 }
 
-/** Re-execute every kept read against the current worktree; replaces toolResult content wholesale. */
+/**
+ * Re-execute kept `read` pairs against the current worktree, skipping any read that precedes
+ * a later `edit`/`write` to the same path (preventing time-travel leaks).
+ */
 export async function refreshReads(
   cwd: string,
   msgs: Msg[],
+  opts: { signal?: AbortSignal; commandTimeoutMs?: number } = {},
 ): Promise<{ messages: Msg[]; changed: string[] }> {
+  const timeoutMs = opts.commandTimeoutMs ?? 60_000;
+  const ps = pairs(msgs);
+  const refreshable = new Map<string, Pair>();
+  for (let i = 0; i < ps.length; i++) {
+    const p = ps[i];
+    if (p.name !== "read" || p.isError || !p.args?.path) continue;
+    const target = norm(p.args.path);
+    const editedLater = ps
+      .slice(i + 1)
+      .some((q) => (q.name === "edit" || q.name === "write") && q.args?.path && norm(q.args.path) === target);
+    if (!editedLater) refreshable.set(p.id, p);
+  }
+  if (!refreshable.size) return { messages: msgs, changed: [] };
+
   const tools = Object.fromEntries(createCodingTools(cwd).map((t) => [t.name, t]));
-  const reads = new Map(pairs(msgs).filter((p) => p.name === "read" && !p.isError).map((p) => [p.id, p]));
   const changed: string[] = [];
   const out: Msg[] = [];
 
   for (const m of msgs) {
-    const p = m.role === "toolResult" ? reads.get(m.toolCallId) : undefined;
+    if (opts.signal?.aborted) {
+      throw new RetconError("ABORTED", "refreshReads aborted", { cause: opts.signal.reason });
+    }
+    const p = m.role === "toolResult" ? refreshable.get(m.toolCallId) : undefined;
     if (!p) {
       out.push(m);
       continue;
     }
-    const r = await (tools.read as any).execute(p.id, p.args, new AbortController().signal, () => {});
-    if (JSON.stringify(r.content) !== JSON.stringify(m.content)) {
-      changed.push(norm(p.args.path));
+    resolveContainedPath(cwd, p.args.path);
+    const timer = AbortSignal.timeout(timeoutMs);
+    const callSignal = opts.signal ? AbortSignal.any([opts.signal, timer]) : timer;
+    try {
+      const r = await (tools.read as any).execute(p.id, p.args, callSignal, () => {});
+      if (opts.signal?.aborted) {
+        throw new RetconError("ABORTED", "refreshReads aborted", { cause: opts.signal.reason });
+      }
+      if (callSignal.aborted) {
+        throw new RetconError("TIMEOUT", `refreshReads timed out after ${timeoutMs}ms`, { cause: callSignal.reason });
+      }
+      if (JSON.stringify(r.content) !== JSON.stringify(m.content)) {
+        changed.push(norm(p.args.path));
+      }
+      out.push({ ...m, content: r.content, details: r.details });
+    } catch (e) {
+      if (e instanceof RetconError) throw e;
+      if (opts.signal?.aborted) {
+        throw new RetconError("ABORTED", "refreshReads aborted", { cause: opts.signal.reason });
+      }
+      if (callSignal.aborted) {
+        throw new RetconError("TIMEOUT", `refreshReads timed out after ${timeoutMs}ms`, { cause: callSignal.reason });
+      }
+      out.push(m);
     }
-    out.push({ ...m, content: r.content, details: r.details });
   }
   return { messages: out, changed };
 }

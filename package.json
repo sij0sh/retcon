@@ -1,14 +1,25 @@
 {
-  "name": "retcon",
-  "version": "0.1.29",
-  "private": true,
+  "name": "@retcon/core",
+  "version": "0.1.30",
   "type": "module",
   "description": "Deterministic synthetic memory compiler for coding agent sessions.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/sij0sh/retcon.git"
+  },
+  "homepage": "https://github.com/sij0sh/retcon#readme",
+  "bugs": {
+    "url": "https://github.com/sij0sh/retcon/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
   "engines": {
     "node": ">=22.19"
   },
   "bin": {
-    "retcon": "./dist/cli.js"
+    "retcon": "dist/cli.js"
   },
   "exports": {
     ".": {
@@ -24,9 +35,17 @@
       "import": "./dist/manifest.js"
     },
     "./schema": "./schemas/curated-checkpoint.v2.json",
-    "./package.json": "./package.json",
-    "./historic-schema": "./schemas/historic-slice-set.json"
+    "./historic-schema": "./schemas/historic-slice-set.json",
+    "./package.json": "./package.json"
   },
+  "files": [
+    "dist/",
+    "schemas/curated-checkpoint.v2.json",
+    "schemas/historic-slice-set.json",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
   "scripts": {
     "arch": "depcruise src --config .dependency-cruiser.cjs",
     "lint": "biome check .",
@@ -36,19 +55,15 @@
     "build": "rm -rf dist && tsc -p tsconfig.build.json",
     "test": "node --experimental-strip-types --no-warnings --test test/*.test.ts",
     "test:dist": "npm run build && node dist/cli.js --help > /dev/null",
-    "prepare": "npm run build",
-    "prepublishOnly": "npm run typecheck && npm test"
+    "prepack": "npm run build",
+    "prepublishOnly": "npm run arch && npm run lint && npm run typecheck && npm run knip && npm test && npm run test:dist"
   },
-  "dependencies": {
+  "peerDependencies": {
     "@earendil-works/pi-coding-agent": "^1.7.0"
   },
-  "files": [
-    "dist/",
-    "schemas/curated-checkpoint.v2.json",
-    "schemas/historic-slice-set.json"
-  ],
   "devDependencies": {
     "@biomejs/biome": "^2.6.10",
+    "@earendil-works/pi-coding-agent": "^1.7.0",
     "@types/node": "^22.19.0",
     "dependency-cruiser": "^18.9.1",
     "knip": "^6.55.0",

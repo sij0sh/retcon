@@ -2,6 +2,8 @@
 // Tolerant reader: validates only the fields compilation reads; unknown fields are ignored, so producers
 // can add ranking/telemetry fields without breaking retcon.
 
+import { RetconError } from "./errors.ts";
+
 export type SliceEndKind = "compaction" | "clean_stop" | "tool_turn_end" | "aborted";
 export type AsOfBasis = "witnessed_commit" | "timestamp_inferred" | "unavailable";
 
@@ -98,7 +100,7 @@ export function validateHistoricSliceSet(raw: unknown): HistoricSliceSet {
     if (v !== undefined && !vals.includes(v)) errs.push(`${at}: expected one of ${vals.join("|")}`);
   };
 
-  if (!isObj(raw)) throw new Error("Invalid HistoricSliceSet: HistoricSliceSet: expected object");
+  if (!isObj(raw)) throw new RetconError("INVALID_SLICE_SET", "Invalid HistoricSliceSet: HistoricSliceSet: expected object");
   const q = optObj(raw.query, "query");
   if (q) optStr(q.goal, "query.goal");
   const cov = optObj(raw.coverage, "coverage");
@@ -144,6 +146,6 @@ export function validateHistoricSliceSet(raw: unknown): HistoricSliceSet {
           });
       }
     });
-  if (errs.length) throw new Error(`Invalid HistoricSliceSet: ${errs.join("; ")}`);
+  if (errs.length) throw new RetconError("INVALID_SLICE_SET", `Invalid HistoricSliceSet: ${errs.join("; ")}`);
   return raw as unknown as HistoricSliceSet;
 }

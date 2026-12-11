@@ -2,12 +2,23 @@
 export { compileSession, CONTINUE_PROMPT, continuePromptFor, type CompileRequest, type CompileResult, type CompileTarget } from "./session.ts";
 export { compileCheckpoint } from "./compile.ts";
 export { DEFAULT_MODEL, DEFAULT_PROVIDER, DEFAULT_THINKING } from "./defaults.ts";
+export { isRetconError, RetconError, type RetconErrorCode } from "./errors.ts";
+export { configPath, loadRetconConfig, type ResolvedRetconConfig, type RetconConfig } from "./config.ts";
+export {
+  contextToCheckpoint,
+  type ContextAdapterOptions,
+  type ContextFileItem,
+  type ContextPacket,
+  type ContextRange,
+} from "./adapters/context.ts";
 export {
   DEFAULT_MAX_READ_BYTES,
   DEFAULT_MAX_SINGLE_FILE_BYTES,
   filePath,
   HEADER_LINES,
+  isBinaryFile,
   normalizeFileSpec,
+  resolveContainedPath,
   selectFiles,
   validateCheckpoint,
   type CheckpointPrimer,
@@ -36,15 +47,19 @@ export {
   type TurnPlan,
 } from "./ir.ts";
 export {
+  DEFAULT_COMMAND_TIMEOUT_MS,
+  DEFAULT_GIT_TIMEOUT_MS,
   defaultCallId,
   executeSteps,
   gitSnapshotRunner,
   historicText,
   piRunner,
   repoPath,
+  type ExecuteStepsOptions,
   type GitSnapshotOptions,
   type ExecutedCall,
   type ExecutedTurn,
+  type PiRunnerOptions,
   type ToolOutcome,
   type WorkspaceRunner,
 } from "./executor.ts";
@@ -83,7 +98,7 @@ export {
   type Msg,
   type Pair,
 } from "./prune.ts";
-export { createRetconServer } from "./serve.ts";
+export { createRetconServer, type RetconServerOptions } from "./serve.ts";
 export { runHook, type PluginContext, type RetconPlugin } from "./plugins.ts";
 export {
   editedPaths,

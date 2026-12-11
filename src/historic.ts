@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { DEFAULT_MODEL, DEFAULT_PROVIDER, DEFAULT_THINKING } from "./defaults.ts";
 import { apiFor, resolveDialect, type DialectKind } from "./dialects/index.ts";
 import { resolveEmitter, type Harness } from "./emitters/index.ts";
+import { RetconError } from "./errors.ts";
 import { executeSteps, gitSnapshotRunner, historicText, repoPath, type GitSnapshotOptions } from "./executor.ts";
 import type { Call, Step } from "./ir.ts";
 import { DEFAULT_MAX_READ_BYTES, DEFAULT_MAX_SINGLE_FILE_BYTES, HEADER_LINES, type FileSlice, type ThinkingLevel } from "./manifest.ts";
@@ -156,6 +157,8 @@ export interface HistoricCompileRequest {
   maxSingleFileBytes?: number;
   outDir?: string;
   format?: "file" | "jsonl";
+  signal?: AbortSignal;
+  commandTimeoutMs?: number;
   plugins?: RetconPlugin[];
 }
 
@@ -251,7 +254,12 @@ export async function compileHistoricSlice(req: HistoricCompileRequest): Promise
     recorded = messages.length;
     if (typeof messages[0].timestamp === "number") startMs = messages[0].timestamp;
   } else {
-    const frozen: GitSnapshotOptions = { cwd: req.cwd, sha: slice.as_of.sha, snapshots: slice.file_snapshots };
+    const frozen: GitSnapshotOptions = {
+      cwd: req.cwd,
+      sha: slice.as_of.sha,
+      snapshots: slice.file_snapshots,
+      commandTimeoutMs: req.commandTimeoutMs,
+    };
     picked = selectHistoricFiles(frozen, slice.files_at_x, req.maxReadBytes, req.maxSingleFileBytes);
     const sha = slice.as_of.sha;
     const calls: Call[] = [
@@ -276,7 +284,11 @@ export async function compileHistoricSlice(req: HistoricCompileRequest): Promise
       ...(calls.length ? [{ ...(think ? { think: `Loading the repository as it was at ${slice.end_timestamp ?? "that point"}.` } : {}), calls, expectError: true }] : []),
       { ...(think ? { think: "Historical state loaded." } : {}), say: span.length ? loaded : closing },
     ];
-    const executed = await executeSteps(await runHook(req.plugins, "steps", steps, ctx), gitSnapshotRunner(frozen));
+    const executed = await executeSteps(
+      await runHook(req.plugins, "steps", steps, ctx),
+      gitSnapshotRunner(frozen),
+      { signal: req.signal },
+    );
     const prefix = dialect.shape(executed, { provider, model, thinking, api, startMs });
     span = rebaseMessages(span, prefix.at(-1)?.timestamp ?? startMs);
     if (!span.length && !summaryText(slice) && !slice.passages?.length) {
@@ -292,11 +304,15 @@ export async function compileHistoricSlice(req: HistoricCompileRequest): Promise
   messages = await runHook(req.plugins, "messages", messages, ctx);
   const integ = pairIntegrity(messages);
   if (integ.orphanedResults.length || integ.danglingCalls.length) {
-    throw new Error(`pair integrity: orphaned results [${integ.orphanedResults.join(",")}], dangling calls [${integ.danglingCalls.join(",")}]`);
+    throw new RetconError(
+      "INTEGRITY_ERROR",
+      `pair integrity: orphaned results [${integ.orphanedResults.join(",")}], dangling calls [${integ.danglingCalls.join(",")}]`,
+    );
   }
   const sigIssues = signatureIntegrity(messages);
   if (sigIssues.length) {
-    throw new Error(
+    throw new RetconError(
+      "INTEGRITY_ERROR",
       `signature integrity: ${sigIssues.map((x) => `msg[${x.index}] ${x.api}: ${x.reason}`).join("; ")}`,
     );
   }

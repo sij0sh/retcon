@@ -23,11 +23,25 @@ module.exports = {
       to: { path: ["^test/", "\\.(test|spec|fixture)\\.(ts|tsx|js|jsx)$"] },
     },
     {
+      name: "errors-is-self-contained",
+      severity: "error",
+      comment: "errors.ts is the zero-dependency leaf module.",
+      from: { path: "^src/errors\\.ts$" },
+      to: { path: "^src/" },
+    },
+    {
       name: "leaf-modules-are-self-contained",
       severity: "error",
-      comment: "manifest, historic-contract, and prune are leaf modules with zero internal src/ dependencies.",
-      from: { path: "^src/(manifest|historic-contract|prune)\\.ts$" },
-      to: { path: "^src/" },
+      comment: "manifest and historic-contract may only depend on errors.ts; prune may only depend on errors.ts and manifest.ts.",
+      from: { path: "^src/(manifest|historic-contract)\\.ts$" },
+      to: { path: "^src/", pathNot: "^src/errors\\.ts$" },
+    },
+    {
+      name: "prune-leaf-dependencies",
+      severity: "error",
+      comment: "prune.ts may only depend on errors.ts and manifest.ts.",
+      from: { path: "^src/prune\\.ts$" },
+      to: { path: "^src/", pathNot: "^src/(errors|manifest)\\.ts$" },
     },
     {
       name: "defaults-depends-only-on-manifest",

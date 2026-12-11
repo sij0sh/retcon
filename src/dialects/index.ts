@@ -1,3 +1,4 @@
+import { RetconError } from "../errors.ts";
 import type { ThinkingLevel } from "../manifest.ts";
 import { isPlaintextApi, isSignedApi } from "./common.ts";
 import { deepseek } from "./deepseek.ts";
@@ -35,9 +36,9 @@ export function resolveDialect(o: {
   const api = o.api?.trim() || undefined;
   if (o.dialect) {
     const d = DIALECTS[o.dialect];
-    if (!d) throw new Error(`Unknown dialect ${o.dialect} (expected ${Object.keys(DIALECTS).join("|")})`);
+    if (!d) throw new RetconError("INVALID_DIALECT", `Unknown dialect ${o.dialect} (expected ${Object.keys(DIALECTS).join("|")})`);
     if (d.kind === "plaintext_inject" && o.thinking !== "off" && api && isSignedApi(api)) {
-      throw new Error(`dialect ${o.dialect} (plaintext_inject) is incompatible with signed api ${api}`);
+      throw new RetconError("DIALECT_INCOMPATIBLE", `dialect ${o.dialect} (plaintext_inject) is incompatible with signed api ${api}`);
     }
     return d;
   }

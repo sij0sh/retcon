@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { DEFAULT_MODEL, DEFAULT_PROVIDER, DEFAULT_THINKING } from "./defaults.ts";
 import { apiFor, resolveDialect, type DialectKind } from "./dialects/index.ts";
 import { resolveEmitter, type Harness } from "./emitters/index.ts";
+import { RetconError } from "./errors.ts";
 import { executeSteps, piRunner, type WorkspaceRunner } from "./executor.ts";
 import { compileSteps, gitState, renderTurn1 } from "./ir.ts";
 import {
@@ -66,6 +67,10 @@ export interface CompileRequest {
   includeGitDiff?: boolean | { maxBytes?: number };
   /** Pi: written as the fork header's `parentSession` (real parent instead of the synthetic source). */
   parentSession?: string;
+  /** Cancel tool execution early. */
+  signal?: AbortSignal;
+  /** Per-tool-call timeout in ms (default 60_000). */
+  commandTimeoutMs?: number;
   plugins?: RetconPlugin[];
 }
 
@@ -175,12 +180,15 @@ export async function compileSession(req: CompileRequest): Promise<CompileResult
   const planned = cp.files.filter((f) => !tailEdited.includes(filePath(f).replace(/^\.\//, "")));
 
   // 1. Plan
-  const { selected, omitted, downgraded, bytes } = selectFiles(
+  const { selected, omitted, rejected, downgraded, bytes } = selectFiles(
     req.cwd,
     planned,
     cp.options?.maxReadBytes ?? DEFAULT_MAX_READ_BYTES,
     cp.options?.maxSingleFileBytes ?? DEFAULT_MAX_SINGLE_FILE_BYTES,
   );
+  if (rejected.length > 0) {
+    warnings.push(`blocked path(s) escaping cwd: ${rejected.join(", ")}`);
+  }
   const effective: CuratedCheckpoint = { ...cp, files: selected };
   const turn1 = renderTurn1(effective);
   const repo = gitState(req.cwd);
@@ -193,11 +201,11 @@ export async function compileSession(req: CompileRequest): Promise<CompileResult
   );
 
   // 2. Execute
-  const runner = req.runner ?? piRunner(req.cwd);
-  const turns = await executeSteps(steps, runner);
+  const runner = req.runner ?? piRunner(req.cwd, { commandTimeoutMs: req.commandTimeoutMs });
+  const turns = await executeSteps(steps, runner, { signal: req.signal });
   const tailMessages =
     tail && req.refreshTailReads && tail.messages.length
-      ? (await refreshTailReads(tail.messages, { cwd: req.cwd, runner })).messages
+      ? (await refreshTailReads(tail.messages, { cwd: req.cwd, runner, signal: req.signal, commandTimeoutMs: req.commandTimeoutMs })).messages
       : (tail?.messages ?? []);
 
   // 3. Dialect (+ splice)
@@ -208,13 +216,15 @@ export async function compileSession(req: CompileRequest): Promise<CompileResult
   const messages = await runHook(req.plugins, "messages", [...prefix, ...spliced], ctx);
   const integ = pairIntegrity(messages);
   if (integ.orphanedResults.length || integ.danglingCalls.length) {
-    throw new Error(
+    throw new RetconError(
+      "INTEGRITY_ERROR",
       `pair integrity: orphaned results [${integ.orphanedResults.join(",")}], dangling calls [${integ.danglingCalls.join(",")}]`,
     );
   }
   const sigIssues = signatureIntegrity(messages);
   if (sigIssues.length) {
-    throw new Error(
+    throw new RetconError(
+      "INTEGRITY_ERROR",
       `signature integrity: ${sigIssues.map((x) => `msg[${x.index}] ${x.api}: ${x.reason}`).join("; ")}`,
     );
   }

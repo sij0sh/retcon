@@ -27,7 +27,7 @@ export interface GitState {
 
 export function gitState(cwd: string): GitState {
   const run = (...a: string[]) =>
-    execFileSync("git", a, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+    execFileSync("git", a, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 10_000 }).trim();
   try {
     run("rev-parse", "--git-dir");
   } catch {
