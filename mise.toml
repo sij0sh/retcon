@@ -24,5 +24,8 @@ run = "gitleaks detect --no-banner --redact"
 [tasks.guard]
 run = "npm run guard"
 
+[tasks.convictions]
+run = "python3 scripts/check_convictions.py --root ."
+
 [tasks.check]
-depends = ["arch", "lint", "test", "secrets"]
+depends = ["arch", "lint", "test", "secrets", "convictions"]

@@ -1,0 +1,18 @@
+{
+  "schema": "foundation.record/1",
+  "na": [],
+  "must_not_change": [
+    "mise.toml",
+    "mise.lock",
+    "biome.json",
+    "knip.json",
+    ".dependency-cruiser.cjs",
+    ".github/workflows/test.yml",
+    ".github/workflows/publish.yml",
+    ".github/scripts/ci-guard.mjs",
+    ".agents/foundation.json"
+  ],
+  "topology": {
+    "max_file_loc": 400
+  }
+}

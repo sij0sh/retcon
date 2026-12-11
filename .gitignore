@@ -7,4 +7,5 @@
 .agents/runs/
 node_modules/
 dist/
-.agents/
+__pycache__/
+*.pyc
