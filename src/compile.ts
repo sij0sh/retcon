@@ -10,6 +10,7 @@ export async function compileCheckpoint(opts: {
   cwd: string;
   checkpoint: CuratedCheckpoint;
   outDir: string;
+  api?: string;
   provider?: string;
   model?: string;
   thinking?: ThinkingLevel;
@@ -19,7 +20,7 @@ export async function compileCheckpoint(opts: {
     cwd: opts.cwd,
     checkpoint: opts.checkpoint,
     outDir: opts.outDir,
-    target: { harness: "pi", provider: opts.provider, model: opts.model, thinking: opts.thinking, dialect: opts.dialect },
+    target: { harness: "pi", api: opts.api, provider: opts.provider, model: opts.model, thinking: opts.thinking, dialect: opts.dialect },
   });
   return { ...r, fork: r.fork!, source: r.source! };
 }

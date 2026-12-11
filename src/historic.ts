@@ -16,7 +16,7 @@ import { DEFAULT_MAX_READ_BYTES, DEFAULT_MAX_SINGLE_FILE_BYTES, HEADER_LINES, ty
 import { runHook, type PluginContext, type RetconPlugin } from "./plugins.ts";
 import { approxTokens, loadPiContext, piAncestryComplete, type Msg } from "./prune.ts";
 import type { CompileTarget } from "./session.ts";
-import { pairIntegrity, prepareTail, rebaseMessages, type TailReport } from "./splice.ts";
+import { inferApiFor, pairIntegrity, prepareTail, rebaseMessages, signatureIntegrity, type TailReport } from "./splice.ts";
 import {
   type AsOfBasis,
   type HistoricPassage,
@@ -164,6 +164,7 @@ export interface HistoricCompileResult {
   mode: "native" | "synthetic";
   harness: Harness;
   dialect: DialectKind;
+  api: string;
   path?: string;
   fork?: string;
   source?: string;
@@ -201,10 +202,6 @@ export async function compileHistoricSlice(req: HistoricCompileRequest): Promise
   const model = t.model ?? DEFAULT_MODEL;
   const thinking = t.thinking ?? DEFAULT_THINKING;
   const format = req.format ?? "file";
-  const dialect = resolveDialect({ dialect: t.dialect, provider, model, thinking });
-  const api = apiFor(provider, model);
-  const ctx: PluginContext = { cwd: req.cwd, provider, model, thinking, dialect: dialect.kind };
-  const tailDialect = thinking === "off" ? "none" : dialect.kind;
   const closing = historicClosing(slice);
   const warnings: string[] = [];
 
@@ -225,6 +222,17 @@ export async function compileHistoricSlice(req: HistoricCompileRequest): Promise
   }
   const mode: "native" | "synthetic" = requested === "synthetic" || !canNative ? "synthetic" : "native";
 
+  const recordedContext = piFile ? loadPiContext(piFile, endId) : undefined;
+  const inferredApi = !t.api && recordedContext?.length ? inferApiFor(recordedContext, provider, model) : undefined;
+  const heuristicApi = apiFor(provider, model);
+  const api = t.api?.trim() || inferredApi || heuristicApi;
+  if (inferredApi && inferredApi !== heuristicApi) {
+    warnings.push(`target.api omitted; inferred api=${inferredApi} from recording for ${provider}/${model} (heuristic was ${heuristicApi})`);
+  }
+  const dialect = resolveDialect({ dialect: t.dialect, api, provider, model, thinking });
+  const ctx: PluginContext = { cwd: req.cwd, api, provider, model, thinking, dialect: dialect.kind };
+  const tailDialect = thinking === "off" ? "none" : dialect.kind;
+
   let messages: Msg[];
   let tailReport: TailReport | undefined;
   let recorded = 0;
@@ -233,7 +241,7 @@ export async function compileHistoricSlice(req: HistoricCompileRequest): Promise
   if (!Number.isFinite(startMs)) startMs = Date.now() - 3600e3;
 
   if (mode === "native") {
-    const prepared = prepareTail(loadPiContext(piFile!, endId), {
+    const prepared = prepareTail(recordedContext!, {
       dialect: tailDialect, prune: "historic", maxTailTokens: req.maxTokens, closingText: closing,
       closingIdentity: { api, provider, model },
     });
@@ -252,8 +260,8 @@ export async function compileHistoricSlice(req: HistoricCompileRequest): Promise
     ];
     // Recorded Pi span first: the prefix's closing turn depends on whether one follows.
     let span: Msg[] = [];
-    if (piFile) {
-      const prepared = prepareTail(loadPiContext(piFile, endId), {
+    if (recordedContext) {
+      const prepared = prepareTail(recordedContext, {
         dialect: tailDialect, prune: "historic", maxTailTokens: req.maxTokens ?? DEFAULT_SPAN_TOKENS, closingText: closing,
         closingIdentity: { api, provider, model },
       });
@@ -276,12 +284,21 @@ export async function compileHistoricSlice(req: HistoricCompileRequest): Promise
     }
     messages = [...prefix, ...span];
   }
+  if (tailReport?.strippedSignedThinking) {
+    warnings.push(`stripped thinking from ${tailReport.strippedSignedThinking} signed-api recorded turn(s) under ${tailDialect} dialect`);
+  }
   if (unsnapshotted(slice).length) warnings.push(`dirty paths at snapshot time have no file_snapshots entry: ${unsnapshotted(slice).join(", ")}`);
 
   messages = await runHook(req.plugins, "messages", messages, ctx);
   const integ = pairIntegrity(messages);
   if (integ.orphanedResults.length || integ.danglingCalls.length) {
     throw new Error(`pair integrity: orphaned results [${integ.orphanedResults.join(",")}], dangling calls [${integ.danglingCalls.join(",")}]`);
+  }
+  const sigIssues = signatureIntegrity(messages);
+  if (sigIssues.length) {
+    throw new Error(
+      `signature integrity: ${sigIssues.map((x) => `msg[${x.index}] ${x.api}: ${x.reason}`).join("; ")}`,
+    );
   }
 
   const emitter = resolveEmitter(t.harness);
@@ -299,6 +316,7 @@ export async function compileHistoricSlice(req: HistoricCompileRequest): Promise
     mode,
     harness: emitter.harness,
     dialect: dialect.kind,
+    api,
     ...(dropFiles ? {} : { path: emitted.path, fork: emitted.fork, source: emitted.source }),
     ...(format === "jsonl" ? { jsonl: emitted.jsonl } : {}),
     thinking,

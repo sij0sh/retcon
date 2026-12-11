@@ -1,6 +1,6 @@
 // Stateless local HTTP bridge over compileSession(). No DB, no background state.
 //   POST /v1/compile  body: CompileRequest JSON ({cwd, checkpoint, target?, outDir?, format?})
-//                     or a raw CuratedCheckpoint with x-retcon-{cwd,harness,provider,model,thinking,dialect,prefix-*} headers.
+//                     or a raw CuratedCheckpoint with x-retcon-{cwd,harness,api,provider,model,thinking,dialect,prefix-*} headers.
 //   Accept: application/x-ndjson (or format "jsonl") → raw session JSONL; else JSON {path, fork, meta}.
 //   GET /healthz      → {ok:true}
 // Compiles read files and run baseline commands in `cwd`: bind to loopback only.
@@ -49,11 +49,13 @@ function toRequest(body: any, req: IncomingMessage): CompileRequest {
     checkpoint: body,
     target: {
       harness: h("harness") as any,
+      api: h("api"),
       provider: h("provider"),
       model: h("model"),
       thinking: h("thinking") as ThinkingLevel | undefined,
       dialect: h("dialect"),
       prefixThinking: h("prefix-thinking") as ThinkingLevel | undefined,
+      prefixApi: h("prefix-api"),
       prefixProvider: h("prefix-provider"),
       prefixModel: h("prefix-model"),
     },
@@ -84,7 +86,13 @@ export function createRetconServer(): Server {
       return json(200, { path: result.path, fork: result.fork, meta });
     } catch (e: any) {
       const msg = e instanceof Error ? e.message : String(e);
-      return json(e?.status ?? (/Invalid checkpoint|Unknown (dialect|harness)/.test(msg) ? 400 : 500), { error: msg });
+      return json(
+        e?.status ??
+          (/Invalid checkpoint|Unknown (dialect|harness)|incompatible with signed api|cannot emit reasoning_content/.test(msg)
+            ? 400
+            : 500),
+        { error: msg },
+      );
     }
   });
 }

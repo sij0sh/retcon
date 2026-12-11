@@ -1,7 +1,7 @@
 // SpliceTail: carry the last N real rounds of a parent session verbatim after the synthetic prefix.
 // Generic (harness-agnostic, extension-agnostic): pair integrity, safe pruning, per-dialect thinking
 // routing, and re-timing so the spliced tail follows the prefix on one monotonic clock.
-import type { DialectKind } from "./dialects/index.ts";
+import { isSignedApi, type DialectKind } from "./dialects/index.ts";
 import { piRunner, type WorkspaceRunner } from "./executor.ts";
 import { approxTokens, dropPairs, errorRetryIds, pairs, supersededIds, type Msg } from "./prune.ts";
 
@@ -28,6 +28,56 @@ export function pairIntegrity(msgs: Msg[]): PairIntegrity {
 }
 
 export const hasOrphanedToolResult = (msgs: Msg[]) => pairIntegrity(msgs).orphanedResults.length > 0;
+
+export interface SignatureIssue {
+  index: number;
+  api: string;
+  signature: string;
+  reason: string;
+}
+
+const RESPONSES_API = /responses/i;
+
+/**
+ * Verify no assistant turn combines a signed API stamp with an incompatible thinking signature
+ * (e.g. plaintext `"reasoning_content"` on `openai-responses`, which crashes Pi's JSON.parse on resume).
+ */
+export function signatureIntegrity(msgs: Msg[]): SignatureIssue[] {
+  const issues: SignatureIssue[] = [];
+  msgs.forEach((m, index) => {
+    if (m.role !== "assistant") return;
+    const api = typeof m.api === "string" ? m.api.trim() : "";
+    if (!api || !isSignedApi(api)) return;
+    for (const c of m.content ?? []) {
+      if (c.type !== "thinking") continue;
+      const sig = typeof c.thinkingSignature === "string" ? c.thinkingSignature : "";
+      if (sig === "reasoning_content") {
+        issues.push({ index, api, signature: sig, reason: "plaintext reasoning_content signature on signed api" });
+        continue;
+      }
+      if (RESPONSES_API.test(api) && sig) {
+        try {
+          JSON.parse(sig);
+        } catch {
+          issues.push({ index, api, signature: sig.slice(0, 32), reason: "non-JSON thinkingSignature on responses api" });
+        }
+      }
+    }
+  });
+  return issues;
+}
+
+/** Most recent non-empty `api` stamped on an assistant message matching `(provider, model)`. */
+export function inferApiFor(msgs: Msg[], provider?: string, model?: string): string | undefined {
+  for (let i = msgs.length - 1; i >= 0; i--) {
+    const m = msgs[i];
+    if (m.role !== "assistant" || typeof m.api !== "string" || !m.api.trim()) continue;
+    if (provider && m.provider !== provider) continue;
+    if (model && m.model !== model) continue;
+    return m.api.trim();
+  }
+  return undefined;
+}
 
 /** Split into rounds; a round starts at each user message. Messages before the first user message are dropped. */
 export function rounds(msgs: Msg[]): Msg[][] {
@@ -107,6 +157,8 @@ export interface TailReport {
   pruned: number;
   strippedThinking: number;
   trimmed: number;
+  /** Signed-API assistant turns whose thinking was stripped while preparing under plaintext_inject. */
+  strippedSignedThinking?: number;
 }
 
 /** true | "live": superseded reads + errored retries. "historic": superseded reads only (failed attempts are rationale evidence). */
@@ -133,7 +185,8 @@ export interface PrepareTailOptions {
  * Make a raw tail safe to splice: whole pairs only, optional pair-level pruning, thinking routed by
  * dialect, starts on a user turn, ends on a completed assistant `stop`. Returns [] if nothing survives.
  *  - plaintext_inject: real thinking blocks kept with normalized `thinkingSignature: "reasoning_content"`;
- *    foreign `redacted_thinking` blocks stripped.
+ *    foreign `redacted_thinking` blocks stripped; signed-api turns (incl. api backfilled from
+ *    `closingIdentity`) have thinking stripped instead, never restamped `reasoning_content`.
  *  - signed_boundary / none: thinking + every *signature field stripped (signatures do not survive a
  *    rewritten prefix); assistant turns left empty are dropped.
  */
@@ -157,9 +210,27 @@ export function prepareTail(raw: Msg[], o: PrepareTailOptions): { messages: Msg[
     if (drop.size) msgs = dropPairs(msgs, drop);
   }
 
+  const stripAssistant = (m: Msg): Msg[] => {
+    const content = (m.content ?? [])
+      .filter((c: Msg) => {
+        if (isThinking(c)) report.strippedThinking++;
+        return !isThinking(c);
+      })
+      .map(unsign);
+    const live = content.some((c: Msg) => c.type === "toolCall" || (c.type === "text" && c.text));
+    return live ? [{ ...m, content }] : [];
+  };
+
   if (o.dialect === "plaintext_inject") {
+    let strippedSigned = 0;
     msgs = msgs.flatMap((m) => {
       if (m.role !== "assistant") return [m];
+      // Check effective api after normalizeAssistants backfill: never stamp reasoning_content onto a signed-api turn.
+      const turnApi = typeof m.api === "string" && m.api.trim() ? m.api.trim() : o.closingIdentity?.api;
+      if (turnApi && isSignedApi(turnApi)) {
+        if ((m.content ?? []).some(isThinking)) strippedSigned++;
+        return stripAssistant(m);
+      }
       const content = (m.content ?? [])
         .filter((c: Msg) => {
           if (c.type === "redacted_thinking") {
@@ -176,16 +247,9 @@ export function prepareTail(raw: Msg[], o: PrepareTailOptions): { messages: Msg[
       );
       return live ? [{ ...m, content }] : [];
     });
+    if (strippedSigned > 0) report.strippedSignedThinking = strippedSigned;
   } else {
-    msgs = msgs.flatMap((m) => {
-      if (m.role !== "assistant") return [m];
-      const content = (m.content ?? []).filter((c: Msg) => {
-        if (isThinking(c)) report.strippedThinking++;
-        return !isThinking(c);
-      }).map(unsign);
-      const live = content.some((c: Msg) => c.type === "toolCall" || (c.type === "text" && c.text));
-      return live ? [{ ...m, content }] : [];
-    });
+    msgs = msgs.flatMap((m) => (m.role === "assistant" ? stripAssistant(m) : [m]));
   }
 
   // Mid-session toolResult endings: if the tail ends on a toolResult whose pair is

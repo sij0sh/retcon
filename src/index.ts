@@ -51,6 +51,8 @@ export {
 export {
   apiFor,
   DIALECTS,
+  isPlaintextApi,
+  isSignedApi,
   resolveDialect,
   type CanonicalMessage,
   type DialectContext,
@@ -86,15 +88,18 @@ export { runHook, type PluginContext, type RetconPlugin } from "./plugins.ts";
 export {
   editedPaths,
   hasOrphanedToolResult,
+  inferApiFor,
   lastThought,
   pairIntegrity,
   prepareTail,
   rebaseMessages,
   refreshTailReads,
   rounds,
+  signatureIntegrity,
   tailRounds,
   type PairIntegrity,
   type PrepareTailOptions,
+  type SignatureIssue,
   type TailPruneMode,
   type TailReport,
 } from "./splice.ts";

@@ -7,6 +7,7 @@ import type { Msg } from "./prune.ts";
 
 export interface PluginContext {
   cwd: string;
+  api?: string;
   provider: string;
   model: string;
   thinking: ThinkingLevel;

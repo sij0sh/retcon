@@ -21,10 +21,10 @@ import {
 const USAGE = `Usage:
   retcon compile --cwd <dir> [--checkpoint <file> | --goal <text> --files a,b] [--baseline <cmd>] [--thinking off|low|high|max] [--prompt-style plain|contract|prose]
                  [--max-single-file-bytes <n>]
-                 [--harness pi|messages] [--dialect deepseek|signed|instruct] [--provider <p>] [--model <m>] [--out-dir <dir>] [--stdout | --json]
-                 [--prefix-thinking off|low|high|max] [--prefix-provider <p>] [--prefix-model <m>]
+                 [--harness pi|messages] [--dialect deepseek|signed|instruct] [--api <a>] [--provider <p>] [--model <m>] [--out-dir <dir>] [--stdout | --json]
+                 [--prefix-thinking off|low|high|max] [--prefix-api <a>] [--prefix-provider <p>] [--prefix-model <m>]
   retcon historic --cwd <dir> [--slices <file> | stdin HistoricSliceSet] [--slice-id <id>] [--mode auto|native|synthetic]
-                 [--max-tokens <n>] [--question <text>] [--harness pi|messages] [--dialect ...] [--provider <p>] [--model <m>] [--thinking ...]
+                 [--max-tokens <n>] [--question <text>] [--harness pi|messages] [--dialect ...] [--api <a>] [--provider <p>] [--model <m>] [--thinking ...]
                  [--out-dir <dir>] [--stdout]
   retcon prune <session.jsonl> --cwd <dir> [--out-dir <dir>] [--refresh] [--keep-paths a,b] [--json]
   retcon start --cwd <dir> [same options as compile]
@@ -111,11 +111,13 @@ async function main() {
       format: stdout ? "jsonl" : "file",
       target: {
         harness: cmd === "start" ? "pi" : (opt("harness") as any),
+        api: opt("api"),
         provider: opt("provider"),
         model: opt("model"),
         thinking: opt("thinking") as ThinkingLevel | undefined,
         dialect: opt("dialect"),
         prefixThinking: opt("prefix-thinking") as ThinkingLevel | undefined,
+        prefixApi: opt("prefix-api"),
         prefixProvider: opt("prefix-provider"),
         prefixModel: opt("prefix-model"),
       },
@@ -144,6 +146,7 @@ async function main() {
       format: (stdout ? "jsonl" : "file") as "jsonl" | "file",
       target: {
         harness: opt("harness") as any,
+        api: opt("api"),
         provider: opt("provider"),
         model: opt("model"),
         thinking: opt("thinking") as ThinkingLevel | undefined,

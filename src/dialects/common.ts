@@ -91,6 +91,16 @@ export const openaiIds = {
   rawStopReason: (toolUse: boolean) => (toolUse ? "tool_calls" : "stop"),
 };
 
+/** True for APIs that accept plaintext `"reasoning_content"` thinking signatures. */
+export function isPlaintextApi(api: string): boolean {
+  return api === "openai-completions";
+}
+
+/** True for APIs whose thinking signatures are opaque/JSON/encrypted (never plaintext `"reasoning_content"`). */
+export function isSignedApi(api: string): boolean {
+  return Boolean(api) && !isPlaintextApi(api);
+}
+
 export const anthropicIds = {
   responseId: () => `msg_${hex(12)}`,
   rawStopReason: (toolUse: boolean) => (toolUse ? "tool_use" : "end_turn"),

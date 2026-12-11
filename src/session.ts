@@ -22,10 +22,12 @@ import {
 } from "./manifest.ts";
 import { runHook, type PluginContext, type RetconPlugin } from "./plugins.ts";
 import { approxTokens, type Msg } from "./prune.ts";
-import { editedPaths, pairIntegrity, prepareTail, rebaseMessages, refreshTailReads, type TailReport } from "./splice.ts";
+import { editedPaths, inferApiFor, pairIntegrity, prepareTail, rebaseMessages, refreshTailReads, signatureIntegrity, type TailReport } from "./splice.ts";
 
 export interface CompileTarget {
   harness?: Harness;
+  /** Pi API id (e.g. "openai-responses", "openai-completions", "anthropic-messages"). Inferred from the tail when omitted. */
+  api?: string;
   provider?: string;
   model?: string;
   thinking?: ThinkingLevel;
@@ -33,6 +35,8 @@ export interface CompileTarget {
   dialect?: string;
   /** Thinking level the synthetic prefix is shaped under ("off": no seeded thinking). Defaults to `thinking`. */
   prefixThinking?: ThinkingLevel;
+  /** Pi API id stamped on the synthetic prefix; defaults to `api` when prefix provider/model match target. */
+  prefixApi?: string;
   /** Provider/model stamped on the synthetic prefix; the fork switches back to provider/model at the boundary. */
   prefixProvider?: string;
   prefixModel?: string;
@@ -68,6 +72,7 @@ export interface CompileRequest {
 export interface CompileResult {
   harness: Harness;
   dialect: DialectKind;
+  api: string;
   /** Primary session file (absent when format "jsonl" used a temp dir). */
   path?: string;
   fork?: string;
@@ -99,6 +104,7 @@ export interface CompileResult {
   /** Planned files skipped because the tail edits them. */
   tailEdited: string[];
   prefixThinking: ThinkingLevel;
+  prefixApi: string;
   prefixProvider: string;
   prefixModel: string;
   /** First live user message for the fork (notes a thinking/model switch at the boundary). */
@@ -132,12 +138,22 @@ export async function compileSession(req: CompileRequest): Promise<CompileResult
   const prefixThinking = t.prefixThinking ?? thinking;
   const prefixProvider = t.prefixProvider ?? provider;
   const prefixModel = t.prefixModel ?? model;
-  // Dialect follows the live target; the prefix is shaped with the prefix thinking level (off → no thinking).
-  const dialect = resolveDialect({ dialect: t.dialect, provider, model, thinking });
-  const ctx: PluginContext = { cwd: req.cwd, provider, model, thinking, dialect: dialect.kind };
-  if (req.plugins?.length) cp = validateCheckpoint(await runHook(req.plugins, "checkpoint", cp, ctx));
 
   const warnings: string[] = [];
+  const inferredApi = !t.api && req.tail?.length ? inferApiFor(req.tail, provider, model) : undefined;
+  const heuristicApi = apiFor(provider, model);
+  const api = t.api?.trim() || inferredApi || heuristicApi;
+  if (inferredApi && inferredApi !== heuristicApi) {
+    warnings.push(`target.api omitted; inferred api=${inferredApi} from tail for ${provider}/${model} (heuristic was ${heuristicApi})`);
+  }
+  const samePrefixIdentity = prefixProvider === provider && prefixModel === model;
+  const prefixApi = t.prefixApi?.trim() || (samePrefixIdentity ? api : apiFor(prefixProvider, prefixModel));
+
+  // Dialect follows the live target; the prefix is shaped with the prefix thinking level (off → no thinking).
+  const dialect = resolveDialect({ dialect: t.dialect, api, provider, model, thinking });
+  const ctx: PluginContext = { cwd: req.cwd, api, provider, model, thinking, dialect: dialect.kind };
+  if (req.plugins?.length) cp = validateCheckpoint(await runHook(req.plugins, "checkpoint", cp, ctx));
+
   // momentum-s0: a thinkingless prefix + "[Earlier turns ran without reasoning…]" note stalled DeepSeek (0 edits in 30 min).
   if (prefixThinking === "off" && thinking !== "off" && dialect.kind === "plaintext_inject") {
     warnings.push("prefixThinking=off on a plaintext_inject dialect: known to cause post-fork over-deliberation; prefer the live thinking level");
@@ -149,9 +165,12 @@ export async function compileSession(req: CompileRequest): Promise<CompileResult
         dialect: prefixThinking === "off" ? "none" : dialect.kind,
         prune: req.tailPrune,
         maxTailTokens: req.maxTailTokens,
-        closingIdentity: { api: apiFor(provider, model), provider, model },
+        closingIdentity: { api, provider, model },
       })
     : undefined;
+  if (tail?.report.strippedSignedThinking) {
+    warnings.push(`stripped thinking from ${tail.report.strippedSignedThinking} signed-api tail turn(s) under ${dialect.kind} dialect`);
+  }
   const tailEdited = tail ? editedPaths(tail.messages) : [];
   const planned = cp.files.filter((f) => !tailEdited.includes(filePath(f).replace(/^\.\//, "")));
 
@@ -183,7 +202,7 @@ export async function compileSession(req: CompileRequest): Promise<CompileResult
 
   // 3. Dialect (+ splice)
   const prefix = dialect.shape(turns, {
-    provider: prefixProvider, model: prefixModel, thinking: prefixThinking, api: apiFor(prefixProvider, prefixModel), startMs,
+    provider: prefixProvider, model: prefixModel, thinking: prefixThinking, api: prefixApi, startMs,
   });
   const spliced = tailMessages.length ? rebaseMessages(tailMessages, prefix.at(-1)?.timestamp ?? startMs) : [];
   const messages = await runHook(req.plugins, "messages", [...prefix, ...spliced], ctx);
@@ -191,6 +210,12 @@ export async function compileSession(req: CompileRequest): Promise<CompileResult
   if (integ.orphanedResults.length || integ.danglingCalls.length) {
     throw new Error(
       `pair integrity: orphaned results [${integ.orphanedResults.join(",")}], dangling calls [${integ.danglingCalls.join(",")}]`,
+    );
+  }
+  const sigIssues = signatureIntegrity(messages);
+  if (sigIssues.length) {
+    throw new Error(
+      `signature integrity: ${sigIssues.map((x) => `msg[${x.index}] ${x.api}: ${x.reason}`).join("; ")}`,
     );
   }
 
@@ -216,6 +241,7 @@ export async function compileSession(req: CompileRequest): Promise<CompileResult
   return {
     harness: emitter.harness,
     dialect: dialect.kind,
+    api,
     ...(dropFiles ? {} : { path: emitted.path, fork: emitted.fork, source: emitted.source }),
     ...(format === "jsonl" ? { jsonl: emitted.jsonl } : {}),
     thinking,
@@ -237,6 +263,7 @@ export async function compileSession(req: CompileRequest): Promise<CompileResult
     ...(tail ? { tailReport: tail.report } : {}),
     tailEdited,
     prefixThinking,
+    prefixApi,
     prefixProvider,
     prefixModel,
     continuePrompt: continuePromptFor({ provider, model, thinking, prefixProvider, prefixModel, prefixThinking }),
