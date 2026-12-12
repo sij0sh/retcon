@@ -329,3 +329,53 @@ test("serve.ts threads x-retcon-api and returns 400 on contradictory dialect/api
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("compileSession and compileHistoricSlice auto-resolve api from Pi models-store.json without --api or tail", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "retcon-pi-auto-"));
+  const piDir = join(dir, "pi-agent");
+  const prevPiDir = process.env.PI_CODING_AGENT_DIR;
+  try {
+    const ws = join(dir, "ws");
+    const { mkdirSync } = await import("node:fs");
+    mkdirSync(piDir, { recursive: true });
+    mkdirSync(ws, { recursive: true });
+    writeFileSync(join(ws, "a.ts"), "export const a = 1;\n");
+    writeFileSync(
+      join(piDir, "models-store.json"),
+      JSON.stringify({ meta: { models: [{ id: "muse-ember-1.1", provider: "meta", api: "openai-responses" }] } }),
+    );
+    process.env.PI_CODING_AGENT_DIR = piDir;
+
+    const sess = await compileSession({
+      cwd: ws,
+      checkpoint: minimalCheckpoint(["a.ts"]),
+      format: "jsonl",
+      target: { harness: "pi", provider: "meta", model: "muse-ember-1.1", thinking: "high" },
+    });
+    assert.equal(sess.api, "openai-responses");
+    assert.equal(sess.apiSource, "pi-models");
+    assert.equal(sess.dialect, "signed_boundary");
+    assert.deepEqual(signatureIntegrity(parseEmittedMessages(sess.jsonl!)), []);
+
+    const hist = await compileHistoricSlice({
+      cwd: ws,
+      mode: "synthetic",
+      format: "jsonl",
+      slice: {
+        slice_id: "s-auto",
+        harness: "pi",
+        summary: "Decided X because Y.",
+        end_timestamp: new Date().toISOString(),
+      },
+      target: { harness: "pi", provider: "meta", model: "muse-ember-1.1", thinking: "high" },
+    });
+    assert.equal(hist.api, "openai-responses");
+    assert.equal(hist.apiSource, "pi-models");
+    assert.equal(hist.dialect, "signed_boundary");
+    assert.deepEqual(signatureIntegrity(parseEmittedMessages(hist.jsonl!)), []);
+  } finally {
+    if (prevPiDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = prevPiDir;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

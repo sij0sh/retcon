@@ -3,7 +3,7 @@ export { compileSession, CONTINUE_PROMPT, continuePromptFor, type CompileRequest
 export { compileCheckpoint } from "./compile.ts";
 export { DEFAULT_MODEL, DEFAULT_PROVIDER, DEFAULT_THINKING } from "./defaults.ts";
 export { isRetconError, RetconError, type RetconErrorCode } from "./errors.ts";
-export { configPath, loadRetconConfig, type ResolvedRetconConfig, type RetconConfig } from "./config.ts";
+export { configPath, loadRetconConfig, lookupPiModelApi, type ApiSource, type ResolvedRetconConfig, type RetconConfig } from "./config.ts";
 export {
   contextToCheckpoint,
   type ContextAdapterOptions,
@@ -29,12 +29,14 @@ export {
   type PromptStyle,
   type RepoInfo,
   type RepoMap,
+  type SelectFilesOptions,
   type SelectFilesResult,
   type ThinkingLevel,
   type VerificationItem,
 } from "./manifest.ts";
 export {
   compileSteps,
+  findGoalOverlappingInvariants,
   gitState,
   renderClosingAnchor,
   renderExecuteContract,

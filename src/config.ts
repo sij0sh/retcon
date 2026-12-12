@@ -126,6 +126,93 @@ function readPiDefaults(env: NodeJS.ProcessEnv): Pick<RetconConfig, "provider" |
   }
 }
 
+export type ApiSource = "explicit" | "tail" | "recording" | "pi-models" | "heuristic";
+
+const nonEmptyStr = (v: unknown): string | undefined =>
+  typeof v === "string" && v.trim() ? v.trim() : undefined;
+
+const findProviderEntry = (map: Record<string, unknown>, provider: string): unknown => {
+  if (provider in map) return map[provider];
+  const lower = provider.toLowerCase();
+  for (const [k, v] of Object.entries(map)) {
+    if (k.toLowerCase() === lower) return v;
+  }
+  return undefined;
+};
+
+/**
+ * Fail-open lookup of a Pi model's wire `api` (e.g. `"openai-responses"`, `"openai-completions"`)
+ * from `$PI_CODING_AGENT_DIR/models.json` and `models-store.json`.
+ * Precedence: exact model in `models.json` > exact model in `models-store.json` > provider default `api` in `models.json`.
+ */
+export function lookupPiModelApi(
+  provider: string,
+  model: string,
+  env: NodeJS.ProcessEnv = process.env,
+): string | undefined {
+  const p = provider.trim();
+  const m = model.trim();
+  if (!p || !m) return undefined;
+  const dir = env.PI_CODING_AGENT_DIR?.trim() || join(homedir(), ".pi", "agent");
+  let providerFallbackApi: string | undefined;
+
+  // 1. User-configured models.json: { providers: { [provider]: { api?, models?: [{ id, api? }] } } }
+  try {
+    const raw = JSON.parse(readFileSync(join(dir, "models.json"), "utf8")) as Record<string, unknown>;
+    const providers = raw?.providers;
+    if (providers && typeof providers === "object" && !Array.isArray(providers)) {
+      const entry = findProviderEntry(providers as Record<string, unknown>, p);
+      if (entry && typeof entry === "object" && !Array.isArray(entry)) {
+        const rec = entry as Record<string, unknown>;
+        const provApi = nonEmptyStr(rec.api);
+        if (provApi) providerFallbackApi = provApi;
+        if (Array.isArray(rec.models)) {
+          for (const item of rec.models) {
+            if (item && typeof item === "object" && (item as Record<string, unknown>).id === m) {
+              const api = nonEmptyStr((item as Record<string, unknown>).api) ?? provApi;
+              if (api) return api;
+            }
+          }
+        }
+      }
+    }
+  } catch {
+    // Fail open: models.json is optional or may be outside sandbox.
+  }
+
+  // 2. Pi's cached models-store.json: { [provider]: { models: [{ id, provider?, api? }] } } or flat array.
+  try {
+    const raw = JSON.parse(readFileSync(join(dir, "models-store.json"), "utf8")) as unknown;
+    if (Array.isArray(raw)) {
+      for (const item of raw) {
+        if (!item || typeof item !== "object") continue;
+        const rec = item as Record<string, unknown>;
+        if (rec.id === m && typeof rec.provider === "string" && rec.provider.toLowerCase() === p.toLowerCase()) {
+          const api = nonEmptyStr(rec.api);
+          if (api) return api;
+        }
+      }
+    } else if (raw && typeof raw === "object") {
+      const entry = findProviderEntry(raw as Record<string, unknown>, p);
+      if (entry && typeof entry === "object" && !Array.isArray(entry)) {
+        const models = (entry as Record<string, unknown>).models;
+        if (Array.isArray(models)) {
+          for (const item of models) {
+            if (item && typeof item === "object" && (item as Record<string, unknown>).id === m) {
+              const api = nonEmptyStr((item as Record<string, unknown>).api);
+              if (api) return api;
+            }
+          }
+        }
+      }
+    }
+  } catch {
+    // Fail open.
+  }
+
+  return providerFallbackApi;
+}
+
 function readEnvConfig(env: NodeJS.ProcessEnv): RetconConfig {
   const raw: Record<string, unknown> = {};
   if (env.RETCON_HARNESS?.trim()) raw.harness = env.RETCON_HARNESS.trim();

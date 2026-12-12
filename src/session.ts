@@ -4,12 +4,13 @@ import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { lookupPiModelApi, type ApiSource } from "./config.ts";
 import { DEFAULT_MODEL, DEFAULT_PROVIDER, DEFAULT_THINKING } from "./defaults.ts";
 import { apiFor, resolveDialect, type DialectKind } from "./dialects/index.ts";
 import { resolveEmitter, type Harness } from "./emitters/index.ts";
 import { RetconError } from "./errors.ts";
 import { executeSteps, piRunner, type WorkspaceRunner } from "./executor.ts";
-import { compileSteps, gitState, renderTurn1 } from "./ir.ts";
+import { compileSteps, findGoalOverlappingInvariants, gitState, renderTurn1 } from "./ir.ts";
 import {
   DEFAULT_MAX_READ_BYTES,
   DEFAULT_MAX_SINGLE_FILE_BYTES,
@@ -78,6 +79,8 @@ export interface CompileResult {
   harness: Harness;
   dialect: DialectKind;
   api: string;
+  /** How `api` was resolved (explicit flag/target > tail inference > Pi models registry > regex heuristic). */
+  apiSource: ApiSource;
   /** Primary session file (absent when format "jsonl" used a temp dir). */
   path?: string;
   fork?: string;
@@ -145,14 +148,25 @@ export async function compileSession(req: CompileRequest): Promise<CompileResult
   const prefixModel = t.prefixModel ?? model;
 
   const warnings: string[] = [];
+  const harness = t.harness ?? "pi";
   const inferredApi = !t.api && req.tail?.length ? inferApiFor(req.tail, provider, model) : undefined;
+  const piModelApi = !t.api && !inferredApi && harness === "pi" ? lookupPiModelApi(provider, model) : undefined;
   const heuristicApi = apiFor(provider, model);
-  const api = t.api?.trim() || inferredApi || heuristicApi;
+  const api = t.api?.trim() || inferredApi || piModelApi || heuristicApi;
+  const apiSource: ApiSource = t.api?.trim()
+    ? "explicit"
+    : inferredApi
+      ? "tail"
+      : piModelApi
+        ? "pi-models"
+        : "heuristic";
   if (inferredApi && inferredApi !== heuristicApi) {
     warnings.push(`target.api omitted; inferred api=${inferredApi} from tail for ${provider}/${model} (heuristic was ${heuristicApi})`);
   }
   const samePrefixIdentity = prefixProvider === provider && prefixModel === model;
-  const prefixApi = t.prefixApi?.trim() || (samePrefixIdentity ? api : apiFor(prefixProvider, prefixModel));
+  const prefixPiApi =
+    !t.prefixApi && !samePrefixIdentity && harness === "pi" ? lookupPiModelApi(prefixProvider, prefixModel) : undefined;
+  const prefixApi = t.prefixApi?.trim() || (samePrefixIdentity ? api : prefixPiApi || apiFor(prefixProvider, prefixModel));
 
   // Dialect follows the live target; the prefix is shaped with the prefix thinking level (off → no thinking).
   const dialect = resolveDialect({ dialect: t.dialect, api, provider, model, thinking });
@@ -179,12 +193,23 @@ export async function compileSession(req: CompileRequest): Promise<CompileResult
   const tailEdited = tail ? editedPaths(tail.messages) : [];
   const planned = cp.files.filter((f) => !tailEdited.includes(filePath(f).replace(/^\.\//, "")));
 
+  // Warn when verified_invariants merely restates task.goal (risks over-constraining seeded runs vs cold).
+  if (cp.verified_invariants?.length) {
+    const overlap = findGoalOverlappingInvariants(cp.task.goal, cp.verified_invariants);
+    if (overlap.length > 0) {
+      warnings.push(
+        `verified_invariants overlaps task.goal (${overlap.length} item(s)): keep verified_invariants for out-of-band facts not already stated in the prompt`,
+      );
+    }
+  }
+
   // 1. Plan
   const { selected, omitted, rejected, downgraded, bytes } = selectFiles(
     req.cwd,
     planned,
     cp.options?.maxReadBytes ?? DEFAULT_MAX_READ_BYTES,
     cp.options?.maxSingleFileBytes ?? DEFAULT_MAX_SINGLE_FILE_BYTES,
+    { wholeTargets: cp.task.targets },
   );
   if (rejected.length > 0) {
     warnings.push(`blocked path(s) escaping cwd: ${rejected.join(", ")}`);
@@ -196,7 +221,7 @@ export async function compileSession(req: CompileRequest): Promise<CompileResult
   const steps = await runHook(
     req.plugins,
     "steps",
-    compileSteps(effective, repo, prefixThinking, { includeGitDiff: req.includeGitDiff, excludeDiffPaths: tailEdited, downgraded }),
+    compileSteps(effective, repo, prefixThinking, { includeGitDiff: req.includeGitDiff, excludeDiffPaths: tailEdited, downgraded, omitted }),
     ctx,
   );
 
@@ -252,6 +277,7 @@ export async function compileSession(req: CompileRequest): Promise<CompileResult
     harness: emitter.harness,
     dialect: dialect.kind,
     api,
+    apiSource,
     ...(dropFiles ? {} : { path: emitted.path, fork: emitted.fork, source: emitted.source }),
     ...(format === "jsonl" ? { jsonl: emitted.jsonl } : {}),
     thinking,

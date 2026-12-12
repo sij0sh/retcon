@@ -7,6 +7,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { lookupPiModelApi, type ApiSource } from "./config.ts";
 import { DEFAULT_MODEL, DEFAULT_PROVIDER, DEFAULT_THINKING } from "./defaults.ts";
 import { apiFor, resolveDialect, type DialectKind } from "./dialects/index.ts";
 import { resolveEmitter, type Harness } from "./emitters/index.ts";
@@ -168,6 +169,8 @@ export interface HistoricCompileResult {
   harness: Harness;
   dialect: DialectKind;
   api: string;
+  /** How `api` was resolved (explicit flag/target > Pi recording > Pi models registry > regex heuristic). */
+  apiSource: ApiSource;
   path?: string;
   fork?: string;
   source?: string;
@@ -225,10 +228,19 @@ export async function compileHistoricSlice(req: HistoricCompileRequest): Promise
   }
   const mode: "native" | "synthetic" = requested === "synthetic" || !canNative ? "synthetic" : "native";
 
+  const harness = t.harness ?? "pi";
   const recordedContext = piFile ? loadPiContext(piFile, endId) : undefined;
   const inferredApi = !t.api && recordedContext?.length ? inferApiFor(recordedContext, provider, model) : undefined;
+  const piModelApi = !t.api && !inferredApi && harness === "pi" ? lookupPiModelApi(provider, model) : undefined;
   const heuristicApi = apiFor(provider, model);
-  const api = t.api?.trim() || inferredApi || heuristicApi;
+  const api = t.api?.trim() || inferredApi || piModelApi || heuristicApi;
+  const apiSource: ApiSource = t.api?.trim()
+    ? "explicit"
+    : inferredApi
+      ? "recording"
+      : piModelApi
+        ? "pi-models"
+        : "heuristic";
   if (inferredApi && inferredApi !== heuristicApi) {
     warnings.push(`target.api omitted; inferred api=${inferredApi} from recording for ${provider}/${model} (heuristic was ${heuristicApi})`);
   }
@@ -333,6 +345,7 @@ export async function compileHistoricSlice(req: HistoricCompileRequest): Promise
     harness: emitter.harness,
     dialect: dialect.kind,
     api,
+    apiSource,
     ...(dropFiles ? {} : { path: emitted.path, fork: emitted.fork, source: emitted.source }),
     ...(format === "jsonl" ? { jsonl: emitted.jsonl } : {}),
     thinking,

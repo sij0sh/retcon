@@ -171,7 +171,6 @@ export function contextToCheckpoint(raw: unknown, opts: ContextAdapterOptions = 
     closing_anchor: {
       say: [
         "Context loaded.",
-        `- Files read: ${uniquePaths.join(", ") || "(none)"}`,
         ...(pitfalls.length ? [`- Verified pitfalls: ${pitfalls.length}`] : []),
         "",
         `Task: ${goal}`,

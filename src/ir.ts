@@ -39,11 +39,42 @@ export function gitState(cwd: string): GitState {
   return { repo: true, head, branch, dirty };
 }
 
+const STOP_WORDS = new Set([
+  "about", "after", "again", "before", "being", "below", "between", "could", "current", "does",
+  "each", "from", "have", "here", "into", "just", "keep", "more", "most", "must", "need", "only",
+  "other", "over", "same", "should", "some", "still", "such", "than", "that", "their", "them",
+  "then", "there", "these", "they", "this", "those", "through", "under", "very", "want", "what",
+  "when", "where", "which", "while", "will", "with", "would", "your",
+]);
+
+const contentWords = (s: string): Set<string> =>
+  new Set(
+    (s.toLowerCase().match(/[a-z0-9]{4,}/g) ?? []).filter((w) => !STOP_WORDS.has(w)),
+  );
+
+/**
+ * Invariants whose content words largely restate `task.goal` risk duplicating prompt prose into
+ * an over-rigid constraint block. Returns any invariant with >=3 content words and >=60% overlap.
+ */
+export function findGoalOverlappingInvariants(goal: string, invariants: readonly string[]): string[] {
+  const goalWords = contentWords(goal);
+  if (goalWords.size === 0) return [];
+  const overlapping: string[] = [];
+  for (const inv of invariants) {
+    const words = contentWords(inv);
+    if (words.size < 3) continue;
+    let hits = 0;
+    for (const w of words) if (goalWords.has(w)) hits++;
+    if (hits / words.size >= 0.6) overlapping.push(inv);
+  }
+  return overlapping;
+}
+
 /** Turn-1 text before `prompt_style` existed: goal + verified invariants/pitfalls. Ignores the contract-only fields. */
 function renderPlain(cp: CuratedCheckpoint): string {
   const sections = [cp.task.goal];
   if (cp.verified_invariants?.length) {
-    sections.push(`Hard constraints:\n${cp.verified_invariants.map((x) => `- ${x}`).join("\n")}`);
+    sections.push(`Verified invariants:\n${cp.verified_invariants.map((x) => `- ${x}`).join("\n")}`);
   }
   if (cp.verified_pitfalls?.length) {
     sections.push(`Verified notes:\n${cp.verified_pitfalls.map((x) => `- ${x}`).join("\n")}`);
@@ -114,6 +145,8 @@ export interface CompileStepsOptions {
   excludeDiffPaths?: string[];
   /** Unsliced oversize files that `selectFiles` downgraded to header reads (noted in the closing turn). */
   downgraded?: string[];
+  /** Planned files omitted by `selectFiles` (missing, binary, budget cap, or blocked). */
+  omitted?: string[];
 }
 
 const toReadCall = (f: FileSlice): Call => ({
@@ -127,23 +160,66 @@ const toReadCall = (f: FileSlice): Call => ({
 
 const bullets = (xs: string[]) => xs.map((x) => `- ${x}`).join("\n");
 
+const formatSliceRange = (f: FileSlice): string => {
+  const start = f.offset ?? 1;
+  return f.limit !== undefined ? `L${start}-${start + f.limit - 1}` : `L${start}+`;
+};
+
+const symbolLinePath = (line: string): string => line.split(":")[0]?.trim() ?? "";
+
 /**
- * Closing assistant turn. Verbatim `closing_anchor` unless the checkpoint carries a repo_map symbol
- * index, a primer, or files were downgraded to header reads — then those are appended in own voice.
+ * Closing assistant turn. Verbatim `closing_anchor` unless the checkpoint carries a repo_map,
+ * a primer, partial slices, omitted files, or downgraded header reads — then an exact post-budget
+ * read manifest and any remaining symbol-map/primer sections are appended in own voice.
  */
 export function renderClosingAnchor(
   cp: CuratedCheckpoint,
-  opts?: { downgraded?: string[] },
+  opts?: { selected?: FileSlice[]; omitted?: string[]; downgraded?: string[] },
 ): { think?: string; say: string } {
   const symbols = cp.repo_map?.symbols ?? [];
+  const treePaths = cp.repo_map?.tree_paths ?? [];
+  const selected = opts?.selected ?? cp.files.map(normalizeFileSpec);
   const downgraded = opts?.downgraded ?? [];
+  const omitted = opts?.omitted ?? [];
+  const downgradedSet = new Set(downgraded);
+  const wholePaths: string[] = [];
+  const slicesByPath = new Map<string, string[]>();
+  for (const f of selected) {
+    if (f.offset === undefined && f.limit === undefined) {
+      if (!wholePaths.includes(f.path)) wholePaths.push(f.path);
+    } else if (!downgradedSet.has(f.path)) {
+      const ranges = slicesByPath.get(f.path) ?? [];
+      ranges.push(formatSliceRange(f));
+      slicesByPath.set(f.path, ranges);
+    }
+  }
+  const hasMap = symbols.length > 0 || treePaths.length > 0;
+  const hasSlices = slicesByPath.size > 0;
+  const hasManifest = hasMap || hasSlices || omitted.length > 0;
   const p = cp.primer;
-  if (!p && !symbols.length && !downgraded.length) return { ...cp.closing_anchor };
+  if (!p && !hasManifest && !downgraded.length) return { ...cp.closing_anchor };
+
   const sections = [cp.closing_anchor.say.trimEnd()];
+  if (hasManifest) {
+    const manifestLines: string[] = [];
+    if (wholePaths.length) {
+      manifestLines.push(`Already read in full above (no need to re-read unless modified): ${wholePaths.join(", ")}.`);
+    }
+    if (slicesByPath.size) {
+      const parts = [...slicesByPath.entries()].map(([path, rs]) => `${path} (${rs.join(", ")})`);
+      manifestLines.push(`Already read as partial slices above: ${parts.join("; ")}.`);
+    }
+    if (omitted.length) {
+      manifestLines.push(`Not loaded above (read if needed): ${omitted.join(", ")}.`);
+    }
+    if (manifestLines.length) sections.push(manifestLines.join("\n"));
+  }
   if (downgraded.length) {
     sections.push(`Only the first lines of ${downgraded.join(", ")} are loaded (large files); read with offset/limit for more.`);
   }
-  if (symbols.length) sections.push(`Symbol map (line ranges):\n${bullets(symbols)}`);
+  const wholeSet = new Set(wholePaths);
+  const remainingSymbols = symbols.filter((line) => !wholeSet.has(symbolLinePath(line)));
+  if (remainingSymbols.length) sections.push(`Symbol map (line ranges):\n${bullets(remainingSymbols)}`);
   if (p) {
     if (p.diagnosis.length) sections.push(`Diagnosis:\n${bullets(p.diagnosis)}`);
     if (p.hypotheses?.length) sections.push(`Hypotheses (not yet confirmed by a run check; confirm before building on them):\n${bullets(p.hypotheses)}`);
@@ -223,8 +299,8 @@ export function compileSteps(
     });
   }
 
-  // Turn 4: Closing status anchor (+ symbol map / primer). Always a completed assistant turn (stop).
-  const closing = renderClosingAnchor(cp, { downgraded: opts?.downgraded });
+  // Turn 4: Closing status anchor (+ post-budget read manifest / symbol map / primer). Always a completed assistant turn (stop).
+  const closing = renderClosingAnchor(cp, { selected: files, omitted: opts?.omitted, downgraded: opts?.downgraded });
   steps.push({
     ...(useThink ? { think: closing.think ?? "Files and baseline loaded. Ready to implement." } : {}),
     say: closing.say,

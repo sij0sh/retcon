@@ -146,7 +146,7 @@ test("compile: compileCheckpoint produces valid forked Pi session with v2 fields
     assert.ok(msgs.length >= 4);
     assert.equal(msgs[0].role, "user");
     const userText = msgs[0].content.find((c: Msg) => c.type === "text").text;
-    assert.match(userText, /Hard constraints:\n- Never mutate cached promo objects in place/);
+    assert.match(userText, /Verified invariants:\n- Never mutate cached promo objects in place/);
     assert.match(userText, /Verified notes:\n- discount tiers clone shallowly/);
     assert.equal(msgs[msgs.length - 1].role, "assistant");
     assert.match(msgs[msgs.length - 1].content.find((c: Msg) => c.type === "text").text, /Context loaded\./);

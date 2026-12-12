@@ -26,10 +26,14 @@ const thinkingBlocks = (lines: any[]) =>
   lines.filter((l) => l.type === "message").flatMap((l) => l.message.content ?? []).filter((c: any) => c.type === "thinking");
 
 test("pipeline: compile --stdout emits a valid Pi session JSONL", () => {
-  const out = execFileSync(BIN, ["compile", "--cwd", FIXTURE, "--stdout"], {
-    input: JSON.stringify(CP),
-    encoding: "utf8",
-  });
+  const out = execFileSync(
+    BIN,
+    ["compile", "--cwd", FIXTURE, "--provider", "commandcode", "--model", "deepseek/deepseek-v4.1-flash", "--stdout"],
+    {
+      input: JSON.stringify(CP),
+      encoding: "utf8",
+    },
+  );
   const lines = out.trim().split("\n").map((l) => JSON.parse(l));
   assert.equal(lines[0].type, "session");
   const roles = lines.filter((l) => l.type === "message").map((l) => l.message.role);
@@ -338,4 +342,71 @@ test("prefixThinking off on a plaintext_inject dialect warns", async () => {
   const r = await compileSession({ cwd: FIXTURE, checkpoint: CP, target: { prefixThinking: "off" }, format: "jsonl" });
   assert.equal(r.warnings.length, 1);
   assert.match(r.warnings[0], /prefixThinking=off/);
+});
+
+test("compile: post-budget closing manifest lists whole/sliced/omitted files and deduplicates whole files from repo_map", async () => {
+  const dir = monolithRepo();
+  const cp: CuratedCheckpoint = {
+    ...CP,
+    baseline_cmd: undefined,
+    files: ["src/t0.ts", "src/t1.ts", { path: "src/big.ts", offset: 100, limit: 30 }, "src/missing.ts"],
+    repo_map: {
+      symbols: [
+        "src/t0.ts: v0(1-1)",
+        "src/big.ts: v100(101-101)",
+        "src/t5.ts: v5(1-1)",
+      ],
+    },
+  };
+  const r = await compileSession({ cwd: dir, checkpoint: cp, format: "jsonl" });
+  const { text } = lastSay(r.jsonl!);
+  assert.match(text, /Already read in full above \(no need to re-read unless modified\): src\/t0\.ts, src\/t1\.ts\./);
+  assert.match(text, /Already read as partial slices above: src\/big\.ts \(L100-129\)\./);
+  assert.match(text, /Not loaded above \(read if needed\): src\/missing\.ts\./);
+  // Whole-loaded src/t0.ts is pruned from Symbol map; sliced src/big.ts and unloaded src/t5.ts remain.
+  assert.doesNotMatch(text, /- src\/t0\.ts:/);
+  assert.match(text, /- src\/big\.ts: v100\(101-101\)/);
+  assert.match(text, /- src\/t5\.ts: v5\(1-1\)/);
+});
+
+test("selectFiles: wholeTargets promotes sliced primary target <= cap to whole file; oversized target stays sliced", async () => {
+  const { selectFiles } = await import("../src/manifest.ts");
+  const dir = monolithRepo();
+  const r = selectFiles(
+    dir,
+    [
+      { path: "src/t0.ts", offset: 5, limit: 10 },
+      { path: "src/t0.ts", offset: 25, limit: 10 },
+      { path: "src/big.ts", offset: 100, limit: 20 },
+    ],
+    48_000,
+    16_000,
+    { wholeTargets: ["src/t0.ts", "src/big.ts"] },
+  );
+  assert.deepEqual(r.selected, [{ path: "src/t0.ts" }, { path: "src/big.ts", offset: 100, limit: 20 }]);
+  assert.deepEqual(r.downgraded, []);
+});
+
+test("compile: warns when verified_invariants restates task.goal, silent for out-of-band invariants", async () => {
+  const overlapping = await compileSession({
+    cwd: FIXTURE,
+    checkpoint: {
+      ...CP,
+      task: { goal: "Simplify default model selection and keep configurable settings for the SDK type the same." },
+      verified_invariants: ["Configurable settings for the SDK type stay the same."],
+    },
+    format: "jsonl",
+  });
+  assert.ok(overlapping.warnings.some((w) => w.includes("verified_invariants overlaps task.goal")));
+
+  const external = await compileSession({
+    cwd: FIXTURE,
+    checkpoint: {
+      ...CP,
+      task: { goal: "Fix rounding in money.js" },
+      verified_invariants: ["Never mutate cached promo objects in place"],
+    },
+    format: "jsonl",
+  });
+  assert.equal(external.warnings.some((w) => w.includes("verified_invariants overlaps")), false);
 });

@@ -333,17 +333,18 @@ export interface SelectFilesResult {
   bytes: number;
 }
 
-/**
- * Enforce total + per-file byte budgets against live disk, preserving priority order.
- * Whole files up to `maxSingleFileBytes`; explicit slices are charged their slice bytes;
- * an oversized unsliced file becomes a header read so it cannot starve later (smaller) targets.
- * The first two entries ignore the total budget (never the per-file cap).
- */
+export interface SelectFilesOptions {
+  /** Primary target paths promoted from partial slices to whole reads when <= `maxSingleFileBytes`. */
+  wholeTargets?: readonly string[];
+}
+
+/** Enforce total + per-file byte budgets against live disk, preserving priority order. */
 export function selectFiles(
   cwd: string,
   files: FileSpec[],
   maxBytes = DEFAULT_MAX_READ_BYTES,
   maxSingleFileBytes = DEFAULT_MAX_SINGLE_FILE_BYTES,
+  opts?: SelectFilesOptions,
 ): SelectFilesResult {
   const selected: FileSlice[] = [];
   const omitted: string[] = [];
@@ -351,6 +352,10 @@ export function selectFiles(
   const downgraded: string[] = [];
   const seen = new Set<string>();
   const whole = new Set<string>();
+  const wholeTargetSet = new Set<string>();
+  for (const p of opts?.wholeTargets ?? []) {
+    try { wholeTargetSet.add(repoPath(p)); } catch { /* ignore */ }
+  }
   const cap = maxSingleFileBytes;
   const cwdReal = existsSync(cwd) ? realpathSync(resolve(cwd)) : resolve(cwd);
   let used = 0;
@@ -382,9 +387,10 @@ export function selectFiles(
       continue;
     }
     const size = statSync(full).size;
+    const promoteWhole = sliced && wholeTargetSet.has(path) && size <= cap;
     let entry: FileSlice;
     let cost: number;
-    if (sliced) {
+    if (sliced && !promoteWhole) {
       entry = {
         path,
         ...(spec.offset !== undefined ? { offset: spec.offset } : {}),
@@ -405,7 +411,7 @@ export function selectFiles(
       continue;
     }
     if (!sliced && size > cap) downgraded.push(path);
-    if (!sliced && size <= cap) whole.add(path);
+    if ((!sliced || promoteWhole) && size <= cap) whole.add(path);
     selected.push(entry);
     used += cost;
   }

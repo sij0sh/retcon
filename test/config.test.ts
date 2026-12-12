@@ -12,6 +12,7 @@ import {
   DEFAULT_THINKING,
   isRetconError,
   loadRetconConfig,
+  lookupPiModelApi,
 } from "../src/index.ts";
 
 test("loadRetconConfig enforces precedence: env > config.json > pi settings > built-in defaults", () => {
@@ -102,6 +103,49 @@ test("loadRetconConfig rejects malformed JSON and unknown keys with INVALID_CONF
       () => loadRetconConfig({ file: unknownKey, env: {} }),
       (err: unknown) => isRetconError(err) && err.code === "INVALID_CONFIG" && err.message.includes("bogusKey"),
     );
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test("lookupPiModelApi resolves exact models.json > models-store.json > models.json provider default", () => {
+  const base = mkdtempSync(join(tmpdir(), "retcon-pi-models-"));
+  try {
+    // Missing dir fails open
+    assert.equal(lookupPiModelApi("meta", "muse-ember-1.1", { PI_CODING_AGENT_DIR: join(base, "missing") }), undefined);
+
+    writeFileSync(
+      join(base, "models.json"),
+      JSON.stringify({
+        providers: {
+          commandcode: { api: "openai-completions", models: [{ id: "deepseek/deepseek-v4.1-flash" }] },
+          meta: { models: [] },
+          custom: { api: "openai-completions", models: [{ id: "m-override", api: "openai-responses" }] },
+        },
+      }),
+    );
+    writeFileSync(
+      join(base, "models-store.json"),
+      JSON.stringify({
+        meta: {
+          models: [{ id: "muse-ember-1.1", provider: "meta", api: "openai-responses" }],
+        },
+        custom: {
+          models: [
+            { id: "m-override", provider: "custom", api: "openai-completions" },
+            { id: "m-store", provider: "custom", api: "anthropic-messages" },
+          ],
+        },
+      }),
+    );
+
+    const env = { PI_CODING_AGENT_DIR: base };
+    assert.equal(lookupPiModelApi("meta", "muse-ember-1.1", env), "openai-responses");
+    assert.equal(lookupPiModelApi("commandcode", "deepseek/deepseek-v4.1-flash", env), "openai-completions");
+    assert.equal(lookupPiModelApi("custom", "m-override", env), "openai-responses");
+    assert.equal(lookupPiModelApi("custom", "m-store", env), "anthropic-messages");
+    assert.equal(lookupPiModelApi("custom", "m-unlisted", env), "openai-completions");
+    assert.equal(lookupPiModelApi("unknown", "x", env), undefined);
   } finally {
     rmSync(base, { recursive: true, force: true });
   }
