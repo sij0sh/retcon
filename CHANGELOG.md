@@ -2,6 +2,13 @@
 
 All notable changes to `@retcon/core` are documented in this file.
 
+## 0.1.35
+
+- Universal launch contract: every emitter returns `LaunchSpec { cmd, args, cwd, shell }` plus `sessionId`/`registered` on `EmitResult`/`CompileResult`/`HistoricCompileResult`; `SessionEmitter.emit` may return a promise. CLI gains `--register` (write into the harness's canonical session store: Pi sessions dir / `~/.claude/projects/<slug>/`) and `--print-cmd` (print `launch.shell` for clean `exec $(retcon compile --print-cmd ...)` handoff; `INVALID_HARNESS` for `messages`). `retcon start` is generalized to spawn `result.launch` for any launchable harness instead of hardcoding `pi --session`. `retcon serve` forwards `register` (body or `x-retcon-register` header) and returns `sessionId`/`registered`/`launch`.
+- New `claude-code` harness (`src/emitters/claude.ts`, config harness `claude-code`): native Claude Code JSONL with `toolu_<hex>` id remapping, batched `tool_result` user entries, `Read`/`Bash` tool translation, signed-boundary defenses, optional `custom-title` from the checkpoint goal, and `claude --resume` launch specs. `compileSession` defaults `api` to `anthropic-messages` (`apiSource: "harness-default"`) for this harness.
+- Pi SDK decoupling: new pure-Node `nodeRunner`/`formatReadWindow` (`src/node-runner.ts`) is the default runner for `claude-code`/`messages`; `piRunner`/`gitSnapshotRunner` lazy-load `@earendil-works/pi-coding-agent` (with a formatter fallback for frozen reads) and the Pi peer dependency is now optional. Pi session loading moved to zero-dep `src/pi-loader.ts` (`loadPiContext`/`loadPiMessages`/`piAncestryComplete`, also re-exported from `prune.ts` and available as `@retcon/core/pi-loader`); the Pi emitter's session writer is likewise zero-dep and byte-compatible with Pi 1.7. `refreshReads` lazy-loads Pi's read tool with a local fallback.
+- Multi-harness `retcon inspect`: new `inspectSession`/`detectSessionFormat` (`pi` | `claude-code` | `messages`) in `src/inspect.ts`, preserving the Pi report shape and adding Claude integrity checks (parentUuid chain, strict alternation, tool-id pairing, unsigned-thinking, ends-on-stop).
+
 ## 0.1.34
 
 - Dialects: replace the duplicated `SIGNED` regex + `apiFor()` regex chain with one ordered provider/model → `api` table (bedrock before Claude; `meta`/`muse` and `openai`/`gpt-5`/`gpt-6`/`codex`/`o1`–`o4` now heuristic-resolve to `openai-responses`). The heuristic is last resort and fails closed: unknown reasoning models resolve signed instead of being poisoned with plaintext `reasoning_content`. Explicit `--api`, tail/recording inference, and Pi `models.json` lookup still win.

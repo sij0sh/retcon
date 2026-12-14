@@ -25,7 +25,7 @@ import {
   type ThinkingLevel,
   validateCheckpoint,
 } from "./manifest.ts";
-import { loadPiMessages } from "./prune.ts";
+import { loadPiMessages } from "./pi-loader.ts";
 import { createRetconServer } from "./serve.ts";
 import { compileSession } from "./session.ts";
 import { tailRounds } from "./splice.ts";
@@ -36,7 +36,7 @@ const USAGE = `retcon v${PKG.version} — deterministic synthetic session compil
 
 Usage:
   retcon compile  --cwd <dir> [--checkpoint <file> | --from-context <file|-> | --goal <text> --files a,b] [options]
-  retcon start    --cwd <dir> [same options as compile; launches pi --session <fork>]
+  retcon start    --cwd <dir> [same options as compile; launches the harness session via its launch spec]
   retcon historic --cwd <dir> [--slices <file> | stdin] [--slice-id <id>] [--mode auto|native|synthetic] [options]
   retcon prune    <session.jsonl> --cwd <dir> [--out-dir <dir>] [--refresh] [--keep-paths a,b] [--json]
   retcon validate [--checkpoint <file> | --slices <file> | --from-context <file>] [--cwd <dir>] [--json]
@@ -68,6 +68,8 @@ const COMPILE_OPTS: ParseArgsOptionsConfig = {
   "refresh-tail-reads": { type: "boolean", default: false },
   "include-git-diff": { type: "boolean", default: false },
   "parent-session": { type: "string" },
+  register: { type: "boolean", default: false },
+  "print-cmd": { type: "boolean", default: false },
   "dry-run": { type: "boolean", default: false },
 };
 
@@ -214,8 +216,9 @@ async function main() {
       refreshTailReads: Boolean(v["refresh-tail-reads"]),
       includeGitDiff: Boolean(v["include-git-diff"]),
       parentSession: v["parent-session"] ? resolve(String(v["parent-session"])) : undefined,
+      register: Boolean(v.register),
       target: {
-        harness: cmd === "start" ? "pi" : ((v.harness as any) ?? cfg.harness),
+        harness: (v.harness as any) ?? cfg.harness,
         api: (v.api as string | undefined) ?? cfg.api,
         provider: (v.provider as string | undefined) ?? cfg.provider,
         model: (v.model as string | undefined) ?? cfg.model,
@@ -228,10 +231,20 @@ async function main() {
       },
     });
     if (cmd === "start") {
-      const child = spawnSync("pi", ["--session", result.fork!], { cwd, stdio: "inherit" });
+      if (!result.launch) {
+        throw new RetconError("INVALID_HARNESS", `harness ${result.harness} has no launch command (use pi or claude-code)`);
+      }
+      const child = spawnSync(result.launch.cmd, result.launch.args, { cwd: result.launch.cwd, stdio: "inherit" });
       process.exit(child.status ?? 0);
     }
     for (const w of result.warnings) console.error(`retcon: warning: ${w}`);
+    if (v["print-cmd"]) {
+      if (!result.launch) {
+        throw new RetconError("INVALID_HARNESS", `harness ${result.harness} has no launch command (use pi or claude-code)`);
+      }
+      process.stdout.write(`${result.launch.shell}\n`);
+      return;
+    }
     if (stdout) process.stdout.write(result.jsonl ?? "");
     else console.log(v.json ? JSON.stringify(result, null, 2) : result.path);
     return;

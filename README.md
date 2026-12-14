@@ -1,6 +1,6 @@
 ![retcon: synthetic memory for coding agents](docs/assets/readme/hero.svg)
 
-**retcon** compiles a curated checkpoint (goal, files, verified invariants) into a deterministic synthetic coding-agent session: real tool calls executed in your repo, emitted as Pi session JSONL or plain chat messages. Use it as a CLI (`retcon`) or a Node library (`@retcon/core`).
+**retcon** compiles a curated checkpoint (goal, files, verified invariants) into a deterministic synthetic coding-agent session: real tool calls executed in your repo, emitted as a Pi session, a Claude Code transcript (`--harness claude-code`), or plain chat messages. Use it as a CLI (`retcon`) or a Node library (`@retcon/core`).
 
 <p align="center">
 
@@ -54,7 +54,7 @@
 
 ## Install
 
-Node >= 22.19. Peer dep `@earendil-works/pi-coding-agent` (auto-installed by npm 7+). `pi` on PATH only for `retcon start`.
+Node >= 22.19. Optional peer dep `@earendil-works/pi-coding-agent` (only needed for the `pi` harness; `claude-code`/`messages` run Pi-free). The harness binary (`pi`/`claude`) on PATH only for `retcon start`.
 
 ```bash
 npm i -g @retcon/core && retcon --help      # or: npx @retcon/core --help

@@ -1,6 +1,6 @@
 {
   "name": "@retcon/core",
-  "version": "0.1.34",
+  "version": "0.1.35",
   "type": "module",
   "description": "Deterministic synthetic memory compiler for coding agent sessions.",
   "keywords": [
@@ -44,6 +44,10 @@
       "types": "./dist/manifest.d.ts",
       "default": "./dist/manifest.js"
     },
+    "./pi-loader": {
+      "types": "./dist/pi-loader.d.ts",
+      "default": "./dist/pi-loader.js"
+    },
     "./schema": "./schemas/curated-checkpoint.v2.json",
     "./historic-schema": "./schemas/historic-slice-set.json",
     "./package.json": "./package.json"
@@ -69,6 +73,11 @@
   },
   "peerDependencies": {
     "@earendil-works/pi-coding-agent": "^1.7.0"
+  },
+  "peerDependenciesMeta": {
+    "@earendil-works/pi-coding-agent": {
+      "optional": true
+    }
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.10",

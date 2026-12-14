@@ -7,6 +7,7 @@ import type { ResolvedRetconConfig } from "./config.ts";
 import { writeForkedSession } from "./emitters/index.ts";
 import { RetconError } from "./errors.ts";
 import { compileHistoricSliceSet, historicPrompt, type HistoricMode, validateHistoricSliceSet } from "./historic.ts";
+import { inspectSession } from "./inspect.ts";
 import { selectFiles, type ThinkingLevel, validateCheckpoint } from "./manifest.ts";
 import {
   approxTokens,
@@ -17,7 +18,6 @@ import {
   supersededIds,
   uncitedIds,
 } from "./prune.ts";
-import { editedPaths, lastThought, pairIntegrity, signatureIntegrity } from "./splice.ts";
 
 export const TARGET_OPTS: ParseArgsOptionsConfig = {
   cwd: { type: "string" },
@@ -121,19 +121,7 @@ export function runInspect(rest: string[], usage: string): void {
   if (v.help) return void console.log(usage);
   const file = positionals[0];
   if (!file) throw new RetconError("INVALID_INPUT", "inspect requires a <session.jsonl> path");
-  const msgs = loadPiMessages(resolve(file));
-  const pairsStatus = pairIntegrity(msgs);
-  const sigStatus = signatureIntegrity(msgs);
-  const report = {
-    file: resolve(file),
-    messageCount: msgs.length,
-    approxTokens: approxTokens(msgs),
-    editedPaths: editedPaths(msgs),
-    hasLastThought: Boolean(lastThought(msgs)),
-    pairIntegrity: pairsStatus,
-    signatureIntegrity: sigStatus,
-    ok: pairsStatus.orphanedResults.length === 0 && pairsStatus.danglingCalls.length === 0 && sigStatus.length === 0,
-  };
+  const report = inspectSession(resolve(file));
   console.log(JSON.stringify(report, null, 2));
   if (v.strict && !report.ok) process.exitCode = 1;
 }
@@ -148,6 +136,7 @@ export async function runHistoric(rest: string[], cfg: ResolvedRetconConfig, usa
     "max-read-bytes": { type: "string" },
     "max-single-file-bytes": { type: "string" },
     question: { type: "string" },
+    register: { type: "boolean", default: false },
   });
   if (v.help) return void console.log(usage);
   if (!v.slices && process.stdin.isTTY) {
@@ -179,6 +168,7 @@ export async function runHistoric(rest: string[], cfg: ResolvedRetconConfig, usa
       commandTimeoutMs: posInt(v.timeout as string | undefined, "timeout") ?? cfg.commandTimeoutMs,
       outDir,
       format: stdout ? "jsonl" : "file",
+      register: Boolean(v.register),
       target: {
         harness: (v.harness as any) ?? cfg.harness,
         api: (v.api as string | undefined) ?? cfg.api,

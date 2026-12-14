@@ -53,14 +53,17 @@ export {
   DEFAULT_GIT_TIMEOUT_MS,
   defaultCallId,
   executeSteps,
+  formatReadWindow,
   gitSnapshotRunner,
   historicText,
+  nodeRunner,
   piRunner,
   repoPath,
   type ExecuteStepsOptions,
   type GitSnapshotOptions,
   type ExecutedCall,
   type ExecutedTurn,
+  type NodeRunnerOptions,
   type PiRunnerOptions,
   type ToolOutcome,
   type WorkspaceRunner,
@@ -78,21 +81,24 @@ export {
 } from "./dialects/index.ts";
 export {
   EMITTERS,
+  buildLaunchSpec,
+  claudeProjectSlug,
+  claudeStoreDir,
+  piStoreDir,
   resolveEmitter,
   toChatMessages,
+  toClaudeEntries,
   writeForkedSession,
   type EmitContext,
   type EmitResult,
   type Harness,
+  type LaunchSpec,
   type SessionEmitter,
 } from "./emitters/index.ts";
 export {
   approxTokens,
   dropPairs,
   errorRetryIds,
-  loadPiContext,
-  piAncestryComplete,
-  loadPiMessages,
   pairs,
   refreshReads,
   supersededIds,
@@ -100,6 +106,8 @@ export {
   type Msg,
   type Pair,
 } from "./prune.ts";
+export { loadPiContext, loadPiMessages, piAncestryComplete } from "./pi-loader.ts";
+export { detectSessionFormat, inspectSession, type InspectReport, type SessionFormat } from "./inspect.ts";
 export { createRetconServer, type RetconServerOptions } from "./serve.ts";
 export { runHook, type PluginContext, type RetconPlugin } from "./plugins.ts";
 export {

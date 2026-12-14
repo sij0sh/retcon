@@ -12,11 +12,12 @@ const FIXTURE_REPO = join(ROOT, "test", "fixtures", "repo");
 const MINIMAL_CP = join(ROOT, "schemas", "fixtures", "valid-minimal.json");
 const PKG_VERSION = (JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")) as { version: string }).version;
 
-function runCli(args: string[], input?: string) {
+function runCli(args: string[], input?: string, env?: NodeJS.ProcessEnv) {
   return spawnSync(process.execPath, ["--experimental-strip-types", "--no-warnings", CLI, ...args], {
     cwd: ROOT,
     input,
     encoding: "utf8",
+    ...(env ? { env: { ...process.env, ...env } } : {}),
   });
 }
 
@@ -102,6 +103,71 @@ test("CLI validate, compile --dry-run, compile --from-context -, and inspect --s
   } finally {
     rmSync(outDir, { recursive: true, force: true });
   }
+});
+
+test("CLI --print-cmd prints the launch shell line for pi/claude-code and rejects messages", () => {
+  const base = ["compile", "--cwd", FIXTURE_REPO, "--checkpoint", MINIMAL_CP];
+  const claude = runCli([...base, "--harness", "claude-code", "--print-cmd"]);
+  assert.equal(claude.status, 0, claude.stderr);
+  assert.match(claude.stdout.trim(), /^claude --resume \S+\.jsonl$/);
+
+  const pi = runCli([...base, "--harness", "pi", "--print-cmd"]);
+  assert.equal(pi.status, 0, pi.stderr);
+  assert.match(pi.stdout.trim(), /^pi --session \S+\.jsonl$/);
+
+  const messages = runCli([...base, "--harness", "messages", "--print-cmd"]);
+  assert.equal(messages.status, 2);
+  assert.match(messages.stderr, /\[INVALID_HARNESS\]/);
+});
+
+test("CLI --register places claude and pi sessions in their native stores", () => {
+  const home = mkdtempSync(join(tmpdir(), "retcon-cli-reg-"));
+  try {
+    const claudeHome = join(home, "claude");
+    const claude = runCli(
+      ["compile", "--cwd", FIXTURE_REPO, "--checkpoint", MINIMAL_CP, "--harness", "claude-code", "--register", "--json"],
+      undefined,
+      { CLAUDE_CONFIG_DIR: claudeHome },
+    );
+    assert.equal(claude.status, 0, claude.stderr);
+    const claudeRes = JSON.parse(claude.stdout);
+    assert.equal(claudeRes.registered, true);
+    assert.ok(claudeRes.path.startsWith(join(claudeHome, "projects")));
+    assert.deepEqual(claudeRes.launch.args, ["--resume", claudeRes.sessionId]);
+
+    const inspected = runCli(["inspect", claudeRes.path, "--strict"]);
+    assert.equal(inspected.status, 0, inspected.stderr);
+    assert.equal(JSON.parse(inspected.stdout).format, "claude-code");
+
+    const piHome = join(home, "pi");
+    const pi = runCli(
+      ["compile", "--cwd", FIXTURE_REPO, "--checkpoint", MINIMAL_CP, "--harness", "pi", "--register", "--json"],
+      undefined,
+      { PI_CODING_AGENT_DIR: piHome },
+    );
+    assert.equal(pi.status, 0, pi.stderr);
+    const piRes = JSON.parse(pi.stdout);
+    assert.equal(piRes.registered, true);
+    assert.ok(piRes.path.startsWith(join(piHome, "sessions")));
+    assert.equal(piRes.launch.cmd, "pi");
+    assert.deepEqual(piRes.launch.args, ["--session", piRes.path]);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("CLI start with --harness messages fails with INVALID_HARNESS (no launch spec)", () => {
+  const r = runCli([
+    "start",
+    "--cwd",
+    FIXTURE_REPO,
+    "--checkpoint",
+    MINIMAL_CP,
+    "--harness",
+    "messages",
+  ]);
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /\[INVALID_HARNESS\]/);
 });
 
 test("createRetconServer refuses non-loopback bind unless allowRemote and authToken are set", () => {
