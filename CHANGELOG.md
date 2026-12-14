@@ -2,6 +2,13 @@
 
 All notable changes to `@retcon/core` are documented in this file.
 
+## 0.1.33
+
+- Package: add npm `keywords`; exports use `default` (not `import`) so `require(esm)` resolves on Node 22.12+; drop `declarationMap` (maps pointed at unshipped `src/`).
+- CLI JSON input (`readJsonInput`): strip UTF-8 BOM, reject empty input and unreadable files with typed `INVALID_INPUT` (exit 2).
+- CI: pin `actions/checkout`, `actions/setup-node`, `jdx/mise-action` to commit SHAs.
+- README: text tagline, npm install, `--from-context -` pipe and library examples.
+
 ## 0.1.32
 
 - Consolidate repo guardrails into a single generated `scripts/guardrails.py` (LoC budgets, CI/runner/boundary parity, secrets hygiene, `mise run check`, GitHub Actions status), replacing `scripts/check_convictions.py`, `scripts/check_guardrails.py`, `scripts/topology.py`, `.agents/foundation.json`, and `.github/scripts/ci-guard.mjs`; rewire `mise.toml` (`guardrails` task), CI workflows, and `AGENTS.md` accordingly, and bump `actions/checkout` to v6 / `jdx/mise-action` to v5 in `test.yml`.

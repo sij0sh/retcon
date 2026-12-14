@@ -1,8 +1,18 @@
 {
   "name": "@retcon/core",
-  "version": "0.1.32",
+  "version": "0.1.33",
   "type": "module",
   "description": "Deterministic synthetic memory compiler for coding agent sessions.",
+  "keywords": [
+    "coding-agents",
+    "agent-memory",
+    "jsonl",
+    "compaction",
+    "context",
+    "pi",
+    "cli",
+    "llm"
+  ],
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -24,15 +34,15 @@
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
-      "import": "./dist/index.js"
+      "default": "./dist/index.js"
     },
     "./prune": {
       "types": "./dist/prune.d.ts",
-      "import": "./dist/prune.js"
+      "default": "./dist/prune.js"
     },
     "./manifest": {
       "types": "./dist/manifest.d.ts",
-      "import": "./dist/manifest.js"
+      "default": "./dist/manifest.js"
     },
     "./schema": "./schemas/curated-checkpoint.v2.json",
     "./historic-schema": "./schemas/historic-slice-set.json",

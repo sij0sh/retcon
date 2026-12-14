@@ -1,5 +1,7 @@
 ![retcon: synthetic memory for coding agents](docs/assets/readme/hero.svg)
 
+**retcon** compiles a curated checkpoint (goal, files, verified invariants) into a deterministic synthetic coding-agent session: real tool calls executed in your repo, emitted as Pi session JSONL or plain chat messages. Use it as a CLI (`retcon`) or a Node library (`@retcon/core`).
+
 <p align="center">
 
 [Key terms](#key-terms) - [How it works](#how-it-works) - [The parts](#the-parts) - [What a compile returns](#what-a-compile-returns) - [Quick reference](#quick-reference) - [Design principles](#design-principles) - [Install](#install) - [Getting started](#getting-started)
@@ -52,10 +54,16 @@
 
 ## Install
 
-Untested here. Requires Node >= 22.19 (pinned 24.22.3 via mise). `pi` on PATH only for `retcon start`.
+Node >= 22.19. Peer dep `@earendil-works/pi-coding-agent` (auto-installed by npm 7+). `pi` on PATH only for `retcon start`.
 
 ```bash
-git clone git@github.com:sij0sh/retcon.git && cd retcon && mise run setup   # or: npm ci (node >=22.19)
+npm i -g @retcon/core && retcon --help      # or: npx @retcon/core --help
+```
+
+From source (pinned Node 24.22.3 via mise):
+
+```bash
+git clone git@github.com:sij0sh/retcon.git && cd retcon && mise run setup   # or: npm ci
 ```
 
 ## Getting started
@@ -69,5 +77,27 @@ git clone git@github.com:sij0sh/retcon.git && cd retcon && mise run setup   # or
 ```
 
 The minimal checkpoint was planned, executed for real in the fixture repo, shaped by the auto-resolved dialect, and emitted by the `messages` harness. Drop `--harness messages --stdout` to get a forked Pi session path instead.
+
+Pipe a context packet instead of a checkpoint:
+
+```bash
+echo '{"goal":"Check money.js","files":["src/money.js"]}' | retcon compile --cwd . --from-context - --harness messages --stdout
+```
+
+As a library:
+
+```ts
+import { readFileSync } from "node:fs";
+import { compileSession, isRetconError } from "@retcon/core";
+
+const checkpoint = JSON.parse(readFileSync("checkpoint.json", "utf8"));
+try {
+  const r = await compileSession({ cwd: process.cwd(), checkpoint, format: "jsonl" });
+  console.log(r.jsonl);
+} catch (e) {
+  if (isRetconError(e)) console.error(e.code, e.message);
+  else throw e;
+}
+```
 
 <sub>Derived from src/*.ts, schemas/, package.json, mise.toml and a fixture run of `retcon compile`.</sub>

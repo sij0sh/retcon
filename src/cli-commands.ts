@@ -50,7 +50,17 @@ export function posInt(raw: string | undefined, flag: string): number | undefine
 }
 
 export function readJsonInput(file: string | undefined, label: string): unknown {
-  const src = file && file !== "-" ? readFileSync(file, "utf8") : readFileSync(0, "utf8");
+  let src: string;
+  try {
+    src = file && file !== "-" ? readFileSync(file, "utf8") : readFileSync(0, "utf8");
+  } catch (err) {
+    const why = err instanceof Error ? err.message : String(err);
+    throw new RetconError("INVALID_INPUT", `${label}: cannot read ${file && file !== "-" ? file : "stdin"} (${why})`, {
+      cause: err,
+    });
+  }
+  if (src.charCodeAt(0) === 0xfeff) src = src.slice(1);
+  if (!src.trim()) throw new RetconError("INVALID_INPUT", `${label}: empty input`);
   try {
     return JSON.parse(src);
   } catch (err) {

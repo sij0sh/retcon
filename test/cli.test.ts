@@ -26,6 +26,22 @@ test("CLI rejects unknown flag with exit code 2 and [INVALID_INPUT]", () => {
   assert.match(r.stderr, /\[INVALID_INPUT\]/);
 });
 
+test("CLI JSON input: BOM accepted; empty, truncated, missing file → [INVALID_INPUT] exit 2", () => {
+  const dry = ["validate", "--cwd", FIXTURE_REPO, "--checkpoint", "-"];
+  const bom = runCli(dry, `﻿${readFileSync(MINIMAL_CP, "utf8")}`);
+  assert.equal(bom.status, 0, bom.stderr);
+  for (const [args, input, msg] of [
+    [dry, "  \n", /empty input/],
+    [dry, '{"goal": ', /invalid JSON/],
+    [["validate", "--cwd", FIXTURE_REPO, "--checkpoint", join(ROOT, "nope.json")], undefined, /cannot read/],
+  ] as const) {
+    const r = runCli([...args], input);
+    assert.equal(r.status, 2, r.stderr);
+    assert.match(r.stderr, /\[INVALID_INPUT\]/);
+    assert.match(r.stderr, msg);
+  }
+});
+
 test("CLI --version prints package.json version", () => {
   const r = runCli(["--version"]);
   assert.equal(r.status, 0);
