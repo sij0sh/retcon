@@ -2,6 +2,10 @@
 
 All notable changes to `@retcon/core` are documented in this file.
 
+## 0.1.37
+
+- Dependencies (`npm update`, lockfile only): `@earendil-works/pi-coding-agent` 1.7.0 → 1.10.0 (dev/peer range unchanged at `^1.7.0`), `@biomejs/biome` 2.6.10 → 2.6.11, `knip` 6.55.0 → 6.56.0, `@types/node` 22.20.7 → 22.20.8. Verified against Pi 1.10: session format is still v3 with the same v1→v3 migrations the zero-dep `pi-loader`/Pi emitter mirror, `createCodingTools`/`createReadTool`/`SessionManager` surfaces are unchanged, and a Pi 1.10-written session loads identically through `loadPiMessages` (cross-checked both directions). Out-of-range majors (`@types/node` 26, `typescript` 7) intentionally not taken.
+
 ## 0.1.36
 
 - Fix `compile --dry-run` divergence from real `compile`: dry-run now shares file planning with `compileSession` via `planCompileFiles` (sliced primary `task.targets` ≤ cap are promoted to whole reads, as in real compile) and thinking resolution via `resolvePrefixThinking` (`--prefix-thinking` is now honoured in dry-run instead of the live `--thinking` level being passed as the prefix level), and passes `omitted` to `compileSteps` so the closing manifest includes the `Not loaded above (read if needed): …` line. For `--checkpoint`/stdin input, `RETCON_MAX_READ_BYTES`/`RETCON_MAX_SINGLE_FILE_BYTES`/config-file budgets and `RETCON_THINKING` no longer affect `--dry-run`, matching real compile (which never honoured them on that path); `--budget`/`--max-single-file-bytes` flags and `--goal`/`--from-context` behaviour (where config values are baked into the checkpoint) are unchanged. Also sync the stale `package-lock.json` root version.
