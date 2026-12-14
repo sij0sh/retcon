@@ -1,6 +1,6 @@
 // Stateless local HTTP bridge over compileSession(). No DB, no background state.
-//   POST /v1/compile  body: CompileRequest JSON ({cwd, checkpoint, target?, outDir?, format?})
-//                     or a raw CuratedCheckpoint with x-retcon-{cwd,harness,api,provider,model,thinking,dialect,prefix-*} headers.
+//   POST /v1/compile  body: CompileRequest JSON ({cwd, checkpoint, target?, outDir?, format?, register?})
+//                     or a raw CuratedCheckpoint with x-retcon-{cwd,harness,api,provider,model,thinking,dialect,prefix-*,register} headers.
 //   Accept: application/x-ndjson (or format "jsonl") → raw session JSONL; else JSON {path, fork, meta}.
 //   GET /healthz      → {ok:true}
 // Compiles read files and run baseline commands in `cwd`: bind to loopback only unless explicitly opted in.
@@ -32,6 +32,11 @@ async function readBody(req: IncomingMessage): Promise<string> {
 }
 
 function toRequest(body: any, req: IncomingMessage): CompileRequest {
+  const h = (k: string) => {
+    const v = req.headers[`x-retcon-${k}`];
+    return Array.isArray(v) ? v[0] : v;
+  };
+  const register = h("register") === "true" || h("register") === "1" ? true : undefined;
   if (body && typeof body === "object" && "checkpoint" in body) {
     if (typeof body.cwd !== "string") throw new RetconError("INVALID_INPUT", "cwd required");
     return {
@@ -46,12 +51,9 @@ function toRequest(body: any, req: IncomingMessage): CompileRequest {
       refreshTailReads: body.refreshTailReads,
       includeGitDiff: body.includeGitDiff,
       parentSession: body.parentSession,
+      register: body.register ?? register,
     };
   }
-  const h = (k: string) => {
-    const v = req.headers[`x-retcon-${k}`];
-    return Array.isArray(v) ? v[0] : v;
-  };
   const cwd = h("cwd");
   if (!cwd) throw new RetconError("INVALID_INPUT", "x-retcon-cwd header required for raw checkpoint bodies");
   return {
@@ -69,6 +71,7 @@ function toRequest(body: any, req: IncomingMessage): CompileRequest {
       prefixProvider: h("prefix-provider"),
       prefixModel: h("prefix-model"),
     },
+    register,
   };
 }
 
@@ -120,7 +123,14 @@ export function createRetconServer(opts: RetconServerOptions = {}): Server {
       });
       if (ndjson) return send(200, "application/x-ndjson", result.jsonl ?? "");
       const { jsonl: _jsonl, ...meta } = result;
-      return json(200, { path: result.path, fork: result.fork, meta });
+      return json(200, {
+        path: result.path,
+        fork: result.fork,
+        sessionId: result.sessionId,
+        registered: result.registered,
+        launch: result.launch,
+        meta,
+      });
     } catch (e) {
       if (isRetconError(e)) return json(e.httpStatus, { error: e.message, code: e.code });
       return json(500, { error: e instanceof Error ? e.message : String(e), code: "INTERNAL_ERROR" });

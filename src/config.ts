@@ -38,7 +38,7 @@ export interface ResolvedRetconConfig {
   commandTimeoutMs: number;
 }
 
-const HARNESSES = new Set<string>(["pi", "messages"]);
+const HARNESSES = new Set<string>(["pi", "claude-code", "messages"]);
 const THINKING = new Set<string>(["off", "low", "high", "max"]);
 const PROMPT_STYLES = new Set<string>(["plain", "contract", "prose"]);
 const ALLOWED_KEYS = new Set([
@@ -79,7 +79,7 @@ function validateConfigObject(raw: unknown, source: string): RetconConfig {
   const out: RetconConfig = {};
   if (obj.harness !== undefined) {
     if (typeof obj.harness !== "string" || !HARNESSES.has(obj.harness)) {
-      throw new RetconError("INVALID_CONFIG", `${source}.harness: expected pi|messages`);
+      throw new RetconError("INVALID_CONFIG", `${source}.harness: expected pi|claude-code|messages`);
     }
     out.harness = obj.harness as Harness;
   }
@@ -126,7 +126,7 @@ function readPiDefaults(env: NodeJS.ProcessEnv): Pick<RetconConfig, "provider" |
   }
 }
 
-export type ApiSource = "explicit" | "tail" | "recording" | "pi-models" | "heuristic";
+export type ApiSource = "explicit" | "tail" | "recording" | "pi-models" | "harness-default" | "heuristic";
 
 const nonEmptyStr = (v: unknown): string | undefined =>
   typeof v === "string" && v.trim() ? v.trim() : undefined;

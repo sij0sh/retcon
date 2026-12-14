@@ -10,13 +10,14 @@ import { join } from "node:path";
 import { lookupPiModelApi, type ApiSource } from "./config.ts";
 import { DEFAULT_MODEL, DEFAULT_PROVIDER, DEFAULT_THINKING } from "./defaults.ts";
 import { apiFor, modelHints, resolveDialect, type DialectKind } from "./dialects/index.ts";
-import { resolveEmitter, type Harness } from "./emitters/index.ts";
+import { resolveEmitter, type Harness, type LaunchSpec } from "./emitters/index.ts";
 import { RetconError } from "./errors.ts";
 import { executeSteps, gitSnapshotRunner, historicText, repoPath, type GitSnapshotOptions } from "./executor.ts";
 import type { Call, Step } from "./ir.ts";
 import { DEFAULT_MAX_READ_BYTES, DEFAULT_MAX_SINGLE_FILE_BYTES, HEADER_LINES, type FileSlice, type ThinkingLevel } from "./manifest.ts";
 import { runHook, type PluginContext, type RetconPlugin } from "./plugins.ts";
-import { approxTokens, loadPiContext, piAncestryComplete, type Msg } from "./prune.ts";
+import { loadPiContext, piAncestryComplete } from "./pi-loader.ts";
+import { approxTokens, type Msg } from "./prune.ts";
 import type { CompileTarget } from "./session.ts";
 import { inferApiFor, pairIntegrity, prepareTail, rebaseMessages, signatureIntegrity, type TailReport } from "./splice.ts";
 import {
@@ -158,6 +159,8 @@ export interface HistoricCompileRequest {
   maxSingleFileBytes?: number;
   outDir?: string;
   format?: "file" | "jsonl";
+  /** Write into the harness's canonical session store (see CompileRequest.register). */
+  register?: boolean;
   signal?: AbortSignal;
   commandTimeoutMs?: number;
   plugins?: RetconPlugin[];
@@ -175,6 +178,9 @@ export interface HistoricCompileResult {
   fork?: string;
   source?: string;
   jsonl?: string;
+  sessionId?: string;
+  registered?: boolean;
+  launch?: LaunchSpec;
   thinking: ThinkingLevel;
   asOf: { sha: string | null; basis: AsOfBasis };
   endTimestamp: string | null;
@@ -231,16 +237,19 @@ export async function compileHistoricSlice(req: HistoricCompileRequest): Promise
   const harness = t.harness ?? "pi";
   const recordedContext = piFile ? loadPiContext(piFile, endId) : undefined;
   const inferredApi = !t.api && recordedContext?.length ? inferApiFor(recordedContext, provider, model) : undefined;
-  const piModelApi = !t.api && !inferredApi && harness === "pi" ? lookupPiModelApi(provider, model) : undefined;
+  const harnessApi = !t.api && !inferredApi && harness === "claude-code" ? "anthropic-messages" : undefined;
+  const piModelApi = !t.api && !inferredApi && !harnessApi && harness === "pi" ? lookupPiModelApi(provider, model) : undefined;
   const heuristicApi = apiFor(provider, model);
-  const api = t.api?.trim() || inferredApi || piModelApi || heuristicApi;
+  const api = t.api?.trim() || inferredApi || harnessApi || piModelApi || heuristicApi;
   const apiSource: ApiSource = t.api?.trim()
     ? "explicit"
     : inferredApi
       ? "recording"
-      : piModelApi
-        ? "pi-models"
-        : "heuristic";
+      : harnessApi
+        ? "harness-default"
+        : piModelApi
+          ? "pi-models"
+          : "heuristic";
   if (inferredApi && inferredApi !== heuristicApi) {
     warnings.push(`target.api omitted; inferred api=${inferredApi} from recording for ${provider}/${model} (heuristic was ${heuristicApi})`);
   }
@@ -338,11 +347,12 @@ export async function compileHistoricSlice(req: HistoricCompileRequest): Promise
   const emitter = resolveEmitter(t.harness);
   const temp = !req.outDir;
   const outDir = req.outDir ?? mkdtempSync(join(tmpdir(), "retcon-historic-"));
-  const emitted = emitter.emit(messages, {
+  const emitted = await emitter.emit(messages, {
     cwd: req.cwd, outDir, provider, model, thinking, startMs,
-    parentSession: piFile,
+    parentSession: piFile, register: req.register,
+    title: (req.goal ?? slice.slice_id).slice(0, 120),
   });
-  const dropFiles = temp && format === "jsonl";
+  const dropFiles = temp && format === "jsonl" && !emitted.registered;
   if (dropFiles) rmSync(outDir, { recursive: true, force: true });
 
   return {
@@ -354,6 +364,9 @@ export async function compileHistoricSlice(req: HistoricCompileRequest): Promise
     apiSource,
     ...(dropFiles ? {} : { path: emitted.path, fork: emitted.fork, source: emitted.source }),
     ...(format === "jsonl" ? { jsonl: emitted.jsonl } : {}),
+    ...(emitted.sessionId ? { sessionId: emitted.sessionId } : {}),
+    ...(emitted.registered !== undefined ? { registered: emitted.registered } : {}),
+    ...(emitted.launch ? { launch: emitted.launch } : {}),
     thinking,
     asOf: { sha: slice.as_of.sha, basis: slice.as_of.basis },
     endTimestamp: slice.end_timestamp,

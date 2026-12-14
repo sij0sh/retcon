@@ -7,9 +7,9 @@ import { join } from "node:path";
 import { lookupPiModelApi, type ApiSource } from "./config.ts";
 import { DEFAULT_MODEL, DEFAULT_PROVIDER, DEFAULT_THINKING } from "./defaults.ts";
 import { apiFor, modelHints, resolveDialect, type DialectKind } from "./dialects/index.ts";
-import { resolveEmitter, type Harness } from "./emitters/index.ts";
+import { resolveEmitter, type Harness, type LaunchSpec } from "./emitters/index.ts";
 import { RetconError } from "./errors.ts";
-import { executeSteps, piRunner, type WorkspaceRunner } from "./executor.ts";
+import { executeSteps, nodeRunner, piRunner, type WorkspaceRunner } from "./executor.ts";
 import { compileSteps, findGoalOverlappingInvariants, gitState, renderTurn1 } from "./ir.ts";
 import {
   DEFAULT_MAX_READ_BYTES,
@@ -68,6 +68,8 @@ export interface CompileRequest {
   includeGitDiff?: boolean | { maxBytes?: number };
   /** Pi: written as the fork header's `parentSession` (real parent instead of the synthetic source). */
   parentSession?: string;
+  /** Write into the harness's canonical session store (Pi store / `~/.claude/projects/<slug>/`). */
+  register?: boolean;
   /** Cancel tool execution early. */
   signal?: AbortSignal;
   /** Per-tool-call timeout in ms (default 60_000). */
@@ -86,6 +88,12 @@ export interface CompileResult {
   fork?: string;
   source?: string;
   jsonl?: string;
+  /** Native session id (Pi fork header id; Claude session UUID). */
+  sessionId?: string;
+  /** True when the session was written into the harness's canonical store. */
+  registered?: boolean;
+  /** Exact argv to resume the compiled session (absent for `messages`). */
+  launch?: LaunchSpec;
   thinking: ThinkingLevel;
   /** Unique paths read in the prefix (whole or sliced). */
   files: string[];
@@ -150,16 +158,20 @@ export async function compileSession(req: CompileRequest): Promise<CompileResult
   const warnings: string[] = [];
   const harness = t.harness ?? "pi";
   const inferredApi = !t.api && req.tail?.length ? inferApiFor(req.tail, provider, model) : undefined;
-  const piModelApi = !t.api && !inferredApi && harness === "pi" ? lookupPiModelApi(provider, model) : undefined;
+  // Claude Code transcripts are Anthropic-shaped regardless of provider/model defaults.
+  const harnessApi = !t.api && !inferredApi && harness === "claude-code" ? "anthropic-messages" : undefined;
+  const piModelApi = !t.api && !inferredApi && !harnessApi && harness === "pi" ? lookupPiModelApi(provider, model) : undefined;
   const heuristicApi = apiFor(provider, model);
-  const api = t.api?.trim() || inferredApi || piModelApi || heuristicApi;
+  const api = t.api?.trim() || inferredApi || harnessApi || piModelApi || heuristicApi;
   const apiSource: ApiSource = t.api?.trim()
     ? "explicit"
     : inferredApi
       ? "tail"
-      : piModelApi
-        ? "pi-models"
-        : "heuristic";
+      : harnessApi
+        ? "harness-default"
+        : piModelApi
+          ? "pi-models"
+          : "heuristic";
   if (inferredApi && inferredApi !== heuristicApi) {
     warnings.push(`target.api omitted; inferred api=${inferredApi} from tail for ${provider}/${model} (heuristic was ${heuristicApi})`);
   }
@@ -242,7 +254,14 @@ export async function compileSession(req: CompileRequest): Promise<CompileResult
   );
 
   // 2. Execute
-  const runner = req.runner ?? piRunner(req.cwd, { commandTimeoutMs: req.commandTimeoutMs });
+  const runner =
+    req.runner ??
+    (harness === "pi"
+      ? piRunner(req.cwd, { commandTimeoutMs: req.commandTimeoutMs })
+      : nodeRunner(req.cwd, {
+          commandTimeoutMs: req.commandTimeoutMs,
+          readStyle: harness === "claude-code" ? "numbered" : "raw",
+        }));
   const turns = await executeSteps(steps, runner, { signal: req.signal });
   const tailMessages =
     tail && req.refreshTailReads && tail.messages.length
@@ -274,11 +293,12 @@ export async function compileSession(req: CompileRequest): Promise<CompileResult
   const emitter = resolveEmitter(t.harness);
   const temp = !req.outDir;
   const outDir = req.outDir ?? mkdtempSync(join(tmpdir(), "retcon-"));
-  const emitted = emitter.emit(messages, {
+  const emitted = await emitter.emit(messages, {
     cwd: req.cwd, outDir, provider, model, thinking, prefixProvider, prefixModel, prefixThinking,
-    startMs, parentSession: req.parentSession,
+    startMs, parentSession: req.parentSession, register: req.register,
+    title: cp.task.goal.slice(0, 120), gitBranch: repo.branch || undefined,
   });
-  const dropFiles = temp && format === "jsonl";
+  const dropFiles = temp && format === "jsonl" && !emitted.registered;
   if (dropFiles) rmSync(outDir, { recursive: true, force: true });
 
   // Stable across styles/efforts/dialects: only the real tool payload, never ids, timestamps or details.
@@ -296,6 +316,9 @@ export async function compileSession(req: CompileRequest): Promise<CompileResult
     apiSource,
     ...(dropFiles ? {} : { path: emitted.path, fork: emitted.fork, source: emitted.source }),
     ...(format === "jsonl" ? { jsonl: emitted.jsonl } : {}),
+    ...(emitted.sessionId ? { sessionId: emitted.sessionId } : {}),
+    ...(emitted.registered !== undefined ? { registered: emitted.registered } : {}),
+    ...(emitted.launch ? { launch: emitted.launch } : {}),
     thinking,
     files: [...new Set(selected.map((f) => f.path))],
     fileSlices: selected,
