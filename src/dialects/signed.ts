@@ -2,7 +2,7 @@
 // (encrypted reasoning). Never fabricate thinking or signatures; synthetic history must end on a
 // completed assistant turn so the live run starts with a fresh user turn.
 import { RetconError } from "../errors.ts";
-import { anthropicIds, openaiIds, shapeMessages } from "./common.ts";
+import { shapeMessages, wireFor } from "./common.ts";
 import type { ThinkingPolicy } from "./types.ts";
 
 export const signed: ThinkingPolicy = {
@@ -11,7 +11,7 @@ export const signed: ThinkingPolicy = {
   shape(turns, ctx) {
     const messages = shapeMessages(turns, ctx, {
       thinking: false,
-      ...(ctx.api === "anthropic-messages" ? anthropicIds : openaiIds),
+      ...wireFor(ctx.api),
     });
     const last = messages.at(-1);
     if (!last || last.role !== "assistant" || last.stopReason !== "stop") {

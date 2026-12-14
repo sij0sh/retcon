@@ -45,10 +45,13 @@ export type ExecutedTurn =
   | { user: string }
   | { think?: string; say?: string; calls: ExecutedCall[] };
 
-/** OpenAI-compatible tool-call id (`call_<h>|fc_<h>`), as DeepSeek/commandcode emit it. */
+/**
+ * Tool-call id safe on every api (29 chars, `[a-zA-Z0-9_]`): within Chat Completions'
+ * length limit and Anthropic's id charset, and replayable on Responses (Pi drops the
+ * absent `fc_…` item id). The previous `call_…|fc_…` pipe form leaked onto all apis.
+ */
 export function defaultCallId(): string {
-  const h = `01a2${randomBytes(14).toString("hex")}`;
-  return `call_${h}|fc_${h}`;
+  return `call_${randomBytes(12).toString("hex")}`;
 }
 
 function throwIfAborted(

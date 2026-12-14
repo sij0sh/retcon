@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { lookupPiModelApi, type ApiSource } from "./config.ts";
 import { DEFAULT_MODEL, DEFAULT_PROVIDER, DEFAULT_THINKING } from "./defaults.ts";
-import { apiFor, resolveDialect, type DialectKind } from "./dialects/index.ts";
+import { apiFor, modelHints, resolveDialect, type DialectKind } from "./dialects/index.ts";
 import { resolveEmitter, type Harness } from "./emitters/index.ts";
 import { RetconError } from "./errors.ts";
 import { executeSteps, piRunner, type WorkspaceRunner } from "./executor.ts";
@@ -33,7 +33,7 @@ export interface CompileTarget {
   provider?: string;
   model?: string;
   thinking?: ThinkingLevel;
-  /** Dialect name/kind (deepseek|signed|instruct|plaintext_inject|signed_boundary|none); auto-resolved if omitted. */
+  /** Dialect name/kind (plaintext|signed|instruct|plaintext_inject|signed_boundary|none; "deepseek" aliases plaintext); auto-resolved if omitted. */
   dialect?: string;
   /** Thinking level the synthetic prefix is shaped under ("off": no seeded thinking). Defaults to `thinking`. */
   prefixThinking?: ThinkingLevel;
@@ -168,20 +168,36 @@ export async function compileSession(req: CompileRequest): Promise<CompileResult
     !t.prefixApi && !samePrefixIdentity && harness === "pi" ? lookupPiModelApi(prefixProvider, prefixModel) : undefined;
   const prefixApi = t.prefixApi?.trim() || (samePrefixIdentity ? api : prefixPiApi || apiFor(prefixProvider, prefixModel));
 
-  // Dialect follows the live target; the prefix is shaped with the prefix thinking level (off → no thinking).
+  // Live dialect governs tail prep and reporting; the prefix is shaped under its own
+  // identity's dialect (a signed prefix under a plaintext live target, or vice versa,
+  // must not inherit the live policy — see prefixDialect below).
   const dialect = resolveDialect({ dialect: t.dialect, api, provider, model, thinking });
+  const inheritDialect = samePrefixIdentity && prefixApi === api ? t.dialect : undefined;
+  const prefixDialect = resolveDialect({
+    dialect: inheritDialect, api: prefixApi, provider: prefixProvider, model: prefixModel, thinking: prefixThinking,
+  });
+  if (t.dialect && !inheritDialect) {
+    warnings.push(`explicit dialect ${t.dialect} not applied to differing prefix identity (${prefixProvider}/${prefixModel} via ${prefixApi}); prefix dialect auto-resolved`);
+  }
   const ctx: PluginContext = { cwd: req.cwd, api, provider, model, thinking, dialect: dialect.kind };
   if (req.plugins?.length) cp = validateCheckpoint(await runHook(req.plugins, "checkpoint", cp, ctx));
 
+  const hints = modelHints(provider, model);
+  if (thinking === "off" && hints.alwaysOnThinking) {
+    warnings.push(`thinking=off requested for ${provider}/${model}, which requires reasoning enabled; the provider may reject or coerce it`);
+  }
   // momentum-s0: a thinkingless prefix + "[Earlier turns ran without reasoning…]" note stalled DeepSeek (0 edits in 30 min).
-  if (prefixThinking === "off" && thinking !== "off" && dialect.kind === "plaintext_inject") {
+  if (prefixThinking === "off" && thinking !== "off" && dialect.kind === "plaintext_inject" && hints.warnThinkinglessPrefix) {
     warnings.push("prefixThinking=off on a plaintext_inject dialect: known to cause post-fork over-deliberation; prefer the live thinking level");
+  }
+  if (prefixDialect.kind === "signed_boundary" && /^google-/i.test(prefixApi)) {
+    warnings.push("synthetic tool calls carry no Gemini thoughtSignature; first live turn may fail on Gemini 3+");
   }
 
   // 0. Tail: prepared first so the prefix can skip files the tail itself changes.
   const tail = req.tail?.length
     ? prepareTail(req.tail, {
-        dialect: prefixThinking === "off" ? "none" : dialect.kind,
+        dialect: dialect.kind,
         prune: req.tailPrune,
         maxTailTokens: req.maxTailTokens,
         closingIdentity: { api, provider, model },
@@ -234,7 +250,7 @@ export async function compileSession(req: CompileRequest): Promise<CompileResult
       : (tail?.messages ?? []);
 
   // 3. Dialect (+ splice)
-  const prefix = dialect.shape(turns, {
+  const prefix = prefixDialect.shape(turns, {
     provider: prefixProvider, model: prefixModel, thinking: prefixThinking, api: prefixApi, startMs,
   });
   const spliced = tailMessages.length ? rebaseMessages(tailMessages, prefix.at(-1)?.timestamp ?? startMs) : [];
@@ -246,7 +262,7 @@ export async function compileSession(req: CompileRequest): Promise<CompileResult
       `pair integrity: orphaned results [${integ.orphanedResults.join(",")}], dangling calls [${integ.danglingCalls.join(",")}]`,
     );
   }
-  const sigIssues = signatureIntegrity(messages);
+  const sigIssues = signatureIntegrity(messages, { requireSignature: true });
   if (sigIssues.length) {
     throw new RetconError(
       "INTEGRITY_ERROR",

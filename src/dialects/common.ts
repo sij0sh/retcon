@@ -86,7 +86,7 @@ export function shapeMessages(turns: ExecutedTurn[], ctx: DialectContext, o: Sha
   return messages;
 }
 
-export const openaiIds = {
+const openaiIds = {
   responseId: () => `chatcmpl-${hex(16)}`,
   rawStopReason: (toolUse: boolean) => (toolUse ? "tool_calls" : "stop"),
 };
@@ -101,7 +101,12 @@ export function isSignedApi(api: string): boolean {
   return Boolean(api) && !isPlaintextApi(api);
 }
 
-export const anthropicIds = {
+const anthropicIds = {
   responseId: () => `msg_${hex(12)}`,
   rawStopReason: (toolUse: boolean) => (toolUse ? "tool_use" : "end_turn"),
 };
+
+/** Response-id / raw-stop-reason stamps for an api (cosmetic metadata; Pi keys off canonical `stopReason`). */
+export function wireFor(api: string): { responseId: () => string; rawStopReason: (toolUse: boolean) => string } {
+  return /anthropic|bedrock/i.test(api) ? anthropicIds : openaiIds;
+}

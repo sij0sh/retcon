@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { lookupPiModelApi, type ApiSource } from "./config.ts";
 import { DEFAULT_MODEL, DEFAULT_PROVIDER, DEFAULT_THINKING } from "./defaults.ts";
-import { apiFor, resolveDialect, type DialectKind } from "./dialects/index.ts";
+import { apiFor, modelHints, resolveDialect, type DialectKind } from "./dialects/index.ts";
 import { resolveEmitter, type Harness } from "./emitters/index.ts";
 import { RetconError } from "./errors.ts";
 import { executeSteps, gitSnapshotRunner, historicText, repoPath, type GitSnapshotOptions } from "./executor.ts";
@@ -245,6 +245,12 @@ export async function compileHistoricSlice(req: HistoricCompileRequest): Promise
     warnings.push(`target.api omitted; inferred api=${inferredApi} from recording for ${provider}/${model} (heuristic was ${heuristicApi})`);
   }
   const dialect = resolveDialect({ dialect: t.dialect, api, provider, model, thinking });
+  if (thinking === "off" && modelHints(provider, model).alwaysOnThinking) {
+    warnings.push(`thinking=off requested for ${provider}/${model}, which requires reasoning enabled; the provider may reject or coerce it`);
+  }
+  if (dialect.kind === "signed_boundary" && /^google-/i.test(api)) {
+    warnings.push("synthetic tool calls carry no Gemini thoughtSignature; first live turn may fail on Gemini 3+");
+  }
   const ctx: PluginContext = { cwd: req.cwd, api, provider, model, thinking, dialect: dialect.kind };
   const tailDialect = thinking === "off" ? "none" : dialect.kind;
 
@@ -321,7 +327,7 @@ export async function compileHistoricSlice(req: HistoricCompileRequest): Promise
       `pair integrity: orphaned results [${integ.orphanedResults.join(",")}], dangling calls [${integ.danglingCalls.join(",")}]`,
     );
   }
-  const sigIssues = signatureIntegrity(messages);
+  const sigIssues = signatureIntegrity(messages, { requireSignature: true });
   if (sigIssues.length) {
     throw new RetconError(
       "INTEGRITY_ERROR",

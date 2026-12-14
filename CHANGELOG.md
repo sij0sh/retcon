@@ -2,6 +2,16 @@
 
 All notable changes to `@retcon/core` are documented in this file.
 
+## 0.1.34
+
+- Dialects: replace the duplicated `SIGNED` regex + `apiFor()` regex chain with one ordered provider/model → `api` table (bedrock before Claude; `meta`/`muse` and `openai`/`gpt-5`/`gpt-6`/`codex`/`o1`–`o4` now heuristic-resolve to `openai-responses`). The heuristic is last resort and fails closed: unknown reasoning models resolve signed instead of being poisoned with plaintext `reasoning_content`. Explicit `--api`, tail/recording inference, and Pi `models.json` lookup still win.
+- Rename the `deepseek` dialect policy/file to `plaintext` (mechanism name); `deepseek` remains a registry/dialect-string alias.
+- `defaultCallId()`: emit `call_<24hex>` (29 chars, no `|`) instead of the 73-char `call_…|fc_…` pipe form that leaked onto every api (breaks Chat-Completions-shaped `messages` output). Observable in persisted session tool-call ids; Pi accepts both forms on replay.
+- Baseline (Turn 3) step now carries brief thinking when thinking is on (official DeepSeek/Kimi endpoints 400 on tool turns without `reasoning_content`); `compileSession` shapes the synthetic prefix under the *prefix* identity's dialect (explicit `--dialect` is inherited only for a matching prefix identity, with a warning when dropped) and prepares the tail under the live dialect regardless of `prefixThinking`.
+- Warnings: `thinking=off` on always-on models (Meta Muse, Gemini 3/4); thinkingless-prefix warning narrowed to DeepSeek; signed Google compiles warn that synthetic tool calls carry no Gemini `thoughtSignature`.
+- `signatureIntegrity()` gains opt-in `requireSignature` (used by compile paths: flags unsigned thinking on signed apis; also flags `reasoning`/`reasoning_text` plaintext literals). Default semantics unchanged for `inspect`. `prepareTail` strips Pi-format `redacted:true` thinking blocks under `plaintext_inject`.
+- Response-id/raw-stop stamps now key off anthropic/bedrock apis in all dialects (covers Bedrock Claude and instruct-on-Claude, previously `chatcmpl-`/`tool_calls`).
+
 ## 0.1.33
 
 - Package: add npm `keywords`; exports use `default` (not `import`) so `require(esm)` resolves on Node 22.12+; drop `declarationMap` (maps pointed at unshipped `src/`).

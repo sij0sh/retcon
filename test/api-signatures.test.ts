@@ -9,7 +9,9 @@ import {
   apiFor,
   compileHistoricSlice,
   compileSession,
+  compileSteps,
   createRetconServer,
+  defaultCallId,
   DIALECTS,
   inferApiFor,
   isPlaintextApi,
@@ -77,7 +79,7 @@ test("dialect & api helpers: allowlist openai-completions, fail closed on signed
   assert.equal(isSignedApi("custom-unknown-api"), true);
 
   assert.equal(apiFor("meta", "muse-ember-1.1", "openai-responses"), "openai-responses");
-  assert.equal(apiFor("meta", "muse-ember-1.1"), "openai-completions");
+  assert.equal(apiFor("meta", "muse-ember-1.1"), "openai-responses");
 
   const d = resolveDialect({ api: "openai-responses", provider: "meta", model: "muse-ember-1.1", thinking: "low" });
   assert.equal(d.kind, "signed_boundary");
@@ -198,7 +200,9 @@ test("compileSession infers api=openai-responses from tail when target.api is om
     });
     assert.equal(res.dialect, "signed_boundary");
     assert.equal(res.api, "openai-responses");
-    assert.ok(res.warnings.some((w) => w.includes("inferred api=openai-responses")));
+    assert.equal(res.apiSource, "tail");
+    // Heuristic now agrees with the tail, so no divergence warning is emitted.
+    assert.ok(!res.warnings.some((w) => w.includes("inferred api=openai-responses")));
     assert.deepEqual(signatureIntegrity(parseEmittedMessages(res.jsonl!)), []);
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -376,6 +380,187 @@ test("compileSession and compileHistoricSlice auto-resolve api from Pi models-st
   } finally {
     if (prevPiDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
     else process.env.PI_CODING_AGENT_DIR = prevPiDir;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("dialect refactor: apiFor heuristic fails closed, aliases, and safe call ids", () => {
+  assert.equal(apiFor("openai", "gpt-5.3-codex"), "openai-responses");
+  assert.equal(apiFor("bedrock", "claude-sonnet-4-5"), "bedrock-converse-stream");
+  assert.equal(apiFor("commandcode", "deepseek/deepseek-v4.1-flash"), "openai-completions");
+  assert.equal(resolveDialect({ provider: "meta", model: "muse-ember-1.1", thinking: "low" }).kind, "signed_boundary");
+  assert.equal(
+    resolveDialect({ provider: "commandcode", model: "deepseek/deepseek-v4.1-flash", thinking: "low" }).kind,
+    "plaintext_inject",
+  );
+  assert.equal(DIALECTS.deepseek, DIALECTS.plaintext);
+  assert.equal(DIALECTS.plaintext.name, "plaintext");
+  assert.match(defaultCallId(), /^call_[0-9a-f]{24}$/);
+  assert.ok(defaultCallId().length <= 40);
+
+  // Anthropic-family stamps (responseId / rawStopReason) apply to bedrock as well as anthropic-messages.
+  const turns = [{ user: "hi" }, { say: "done", calls: [] }] as Parameters<typeof DIALECTS.signed.shape>[0];
+  for (const policy of [DIALECTS.signed, DIALECTS.instruct]) {
+    const bedrock = policy.shape(turns, { provider: "bedrock", model: "claude-x", thinking: "low", api: "bedrock-converse-stream", startMs: 0 });
+    const last = bedrock.at(-1)!;
+    assert.match(last.responseId, /^msg_/);
+    assert.equal(last.rawStopReason, "end_turn");
+  }
+});
+
+test("signatureIntegrity: requireSignature is opt-in; plaintext literals and redacted handled", () => {
+  const unsigned: Msg[] = [
+    { role: "assistant", api: "anthropic-messages", content: [{ type: "thinking", thinking: "x" }] },
+  ];
+  assert.deepEqual(signatureIntegrity(unsigned), []);
+  const strict = signatureIntegrity(unsigned, { requireSignature: true });
+  assert.equal(strict.length, 1);
+  assert.match(strict[0].reason, /missing thinkingSignature/);
+
+  const redacted: Msg[] = [
+    {
+      role: "assistant",
+      api: "anthropic-messages",
+      content: [{ type: "thinking", thinking: "[Reasoning redacted]", redacted: true, thinkingSignature: "blob" }],
+    },
+  ];
+  assert.deepEqual(signatureIntegrity(redacted, { requireSignature: true }), []);
+
+  for (const sig of ["reasoning", "reasoning_text"]) {
+    const msgs: Msg[] = [
+      { role: "assistant", api: "anthropic-messages", content: [{ type: "thinking", thinking: "x", thinkingSignature: sig }] },
+    ];
+    assert.ok(signatureIntegrity(msgs).some((i) => i.signature === sig), sig);
+  }
+});
+
+test("prepareTail strips Pi-format redacted:true thinking under plaintext_inject", () => {
+  const raw: Msg[] = [
+    { role: "user", content: [{ type: "text", text: "Go" }], timestamp: 1 },
+    {
+      role: "assistant",
+      api: "openai-completions",
+      provider: "commandcode",
+      model: "deepseek/deepseek-v4.1-flash",
+      content: [
+        { type: "thinking", thinking: "[Reasoning redacted]", redacted: true, thinkingSignature: "blob" },
+        { type: "text", text: "done" },
+      ],
+      stopReason: "stop",
+      timestamp: 2,
+    },
+  ];
+  const { messages, report } = prepareTail(raw, { dialect: "plaintext_inject" });
+  assert.ok(report.strippedThinking >= 1);
+  const asst = messages.find((m) => m.role === "assistant")!;
+  assert.ok(!asst.content.some((c: Msg) => c.type === "thinking"));
+  assert.ok(asst.content.some((c: Msg) => c.type === "text" && c.text === "done"));
+});
+
+test("ir: baseline (Turn 3) step carries think when thinking is on, not when off", () => {
+  const repo = { repo: false, head: "", branch: "", dirty: false };
+  const cp = { ...minimalCheckpoint([]), baseline_cmd: "npm test" };
+  const on = compileSteps(cp, repo, "low");
+  const baselineOn = on.find((s) => "calls" in s && s.calls?.some((c) => c.tool === "bash"))!;
+  assert.equal((baselineOn as { think?: string }).think, "Running the baseline verification command.");
+  const off = compileSteps(cp, repo, "off");
+  const baselineOff = off.find((s) => "calls" in s && s.calls?.some((c) => c.tool === "bash"))!;
+  assert.equal((baselineOff as { think?: string }).think, undefined);
+});
+
+const assertCleanToolIds = (jsonl: string) => {
+  for (const m of parseEmittedMessages(jsonl)) {
+    for (const c of m.content ?? []) {
+      if (c.type === "toolCall") {
+        assert.match(c.id, /^[a-zA-Z0-9_]+$/);
+        assert.ok(c.id.length <= 40, c.id);
+      }
+    }
+  }
+};
+
+test("compileSession shapes prefix under prefix dialect in both cross-identity directions", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "retcon-prefix-dialect-"));
+  try {
+    writeFileSync(join(dir, "a.ts"), "export const a = 1;\n");
+
+    // Live plaintext (DeepSeek) + signed prefix (Muse/Responses): previously threw DIALECT_INCOMPATIBLE.
+    const a = await compileSession({
+      cwd: dir,
+      checkpoint: minimalCheckpoint(["a.ts"]),
+      format: "jsonl",
+      target: {
+        provider: "commandcode", model: "deepseek/deepseek-v4.1-flash", api: "openai-completions", thinking: "low",
+        prefixThinking: "low", prefixProvider: "meta", prefixModel: "muse-ember-1.1", prefixApi: "openai-responses",
+      },
+    });
+    assert.equal(a.dialect, "plaintext_inject");
+    assert.equal(a.prefixApi, "openai-responses");
+    const aMsgs = parseEmittedMessages(a.jsonl!);
+    const aAsst = aMsgs.filter((m) => m.role === "assistant");
+    assert.ok(aAsst.length > 0 && aAsst.every((m) => m.api === "openai-responses"));
+    assert.ok(!aAsst.some((m) => (m.content ?? []).some((c: Msg) => c.type === "thinking")));
+    assertCleanToolIds(a.jsonl!);
+
+    // Live signed (Muse/Responses) + plaintext prefix (DeepSeek): prefix thinking now preserved.
+    const b = await compileSession({
+      cwd: dir,
+      checkpoint: minimalCheckpoint(["a.ts"]),
+      format: "jsonl",
+      target: {
+        provider: "meta", model: "muse-ember-1.1", api: "openai-responses", thinking: "low",
+        prefixThinking: "low", prefixProvider: "commandcode", prefixModel: "deepseek/deepseek-v4.1-flash",
+        prefixApi: "openai-completions",
+      },
+    });
+    assert.equal(b.dialect, "signed_boundary");
+    assert.equal(b.prefixApi, "openai-completions");
+    const bAsst = parseEmittedMessages(b.jsonl!).filter((m) => m.role === "assistant");
+    assert.ok(bAsst.length > 0 && bAsst.every((m) => m.api === "openai-completions"));
+    assert.ok(bAsst.some((m) => (m.content ?? []).some((c: Msg) => c.type === "thinking" && c.thinkingSignature === "reasoning_content")));
+    assertCleanToolIds(b.jsonl!);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("compileSession warnings: always-on thinking=off, thinkingless prefix (DeepSeek only), Gemini signed", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "retcon-warnings-"));
+  try {
+    writeFileSync(join(dir, "a.ts"), "export const a = 1;\n");
+    const museOff = await compileSession({
+      cwd: dir,
+      checkpoint: minimalCheckpoint(["a.ts"]),
+      format: "jsonl",
+      target: { provider: "meta", model: "muse-ember-1.1", thinking: "off" },
+    });
+    assert.ok(museOff.warnings.some((w) => w.includes("thinking=off requested")));
+
+    const geminiOff = await compileSession({
+      cwd: dir,
+      checkpoint: minimalCheckpoint(["a.ts"]),
+      format: "jsonl",
+      target: { provider: "google", model: "gemini-3-pro", api: "google-generative-ai", thinking: "off" },
+    });
+    assert.ok(geminiOff.warnings.some((w) => w.includes("thinking=off requested")));
+
+    const qwen = await compileSession({
+      cwd: dir,
+      checkpoint: minimalCheckpoint(["a.ts"]),
+      format: "jsonl",
+      target: { provider: "qwen", model: "qwen3-coder", api: "openai-completions", thinking: "low", prefixThinking: "off" },
+    });
+    assert.ok(!qwen.warnings.some((w) => w.includes("prefixThinking=off")));
+
+    const geminiSigned = await compileSession({
+      cwd: dir,
+      checkpoint: minimalCheckpoint(["a.ts"]),
+      format: "jsonl",
+      target: { provider: "google", model: "gemini-3-pro", api: "google-generative-ai", thinking: "low" },
+    });
+    assert.equal(geminiSigned.dialect, "signed_boundary");
+    assert.ok(geminiSigned.warnings.some((w) => w.includes("thoughtSignature")));
+  } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 });

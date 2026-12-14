@@ -291,9 +291,11 @@ export function compileSteps(
     });
   }
 
-  // Turn 3 (optional): Real baseline test run (no thinking block — matches DeepSeek's native cadence).
+  // Turn 3 (optional): Real baseline test run. Carries brief thinking like Turns 2/4:
+  // official DeepSeek/Kimi thinking mode 400s on tool-call turns without `reasoning_content`.
   if (cp.baseline_cmd) {
     steps.push({
+      ...(useThink ? { think: "Running the baseline verification command." } : {}),
       calls: [{ tool: "bash", args: { command: cp.baseline_cmd } }],
       expectError: true,
     });

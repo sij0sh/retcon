@@ -19,7 +19,7 @@ export type CanonicalMessage = Msg;
 
 export interface ThinkingPolicy {
   kind: DialectKind;
-  /** Registry name, e.g. "deepseek". */
+  /** Registry name, e.g. "plaintext". */
   name: string;
   shape(turns: ExecutedTurn[], ctx: DialectContext): CanonicalMessage[];
 }

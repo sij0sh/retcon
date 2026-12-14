@@ -37,22 +37,33 @@ export interface SignatureIssue {
 }
 
 const RESPONSES_API = /responses/i;
+const PLAINTEXT_SIGNATURES = new Set(["reasoning_content", "reasoning", "reasoning_text"]);
 
 /**
  * Verify no assistant turn combines a signed API stamp with an incompatible thinking signature
  * (e.g. plaintext `"reasoning_content"` on `openai-responses`, which crashes Pi's JSON.parse on resume).
+ *
+ * `requireSignature` (compile paths): also flag thinking blocks with a missing/empty signature
+ * on signed apis — retcon's own shaping never emits those, so any that reach the gate came from
+ * a plugin or an unprepared tail. Default off: `inspect` on arbitrary Pi sessions keeps the
+ * lenient semantics Pi itself applies (unsigned thinking is downgraded/dropped, not a 400).
+ * Redacted blocks are exempt — their `thinkingSignature` carries the redacted payload.
  */
-export function signatureIntegrity(msgs: Msg[]): SignatureIssue[] {
+export function signatureIntegrity(msgs: Msg[], opts?: { requireSignature?: boolean }): SignatureIssue[] {
   const issues: SignatureIssue[] = [];
   msgs.forEach((m, index) => {
     if (m.role !== "assistant") return;
     const api = typeof m.api === "string" ? m.api.trim() : "";
     if (!api || !isSignedApi(api)) return;
     for (const c of m.content ?? []) {
-      if (c.type !== "thinking") continue;
+      if (c.type !== "thinking" || c.redacted === true) continue;
       const sig = typeof c.thinkingSignature === "string" ? c.thinkingSignature : "";
-      if (sig === "reasoning_content") {
-        issues.push({ index, api, signature: sig, reason: "plaintext reasoning_content signature on signed api" });
+      if (PLAINTEXT_SIGNATURES.has(sig)) {
+        issues.push({ index, api, signature: sig, reason: `plaintext ${sig} signature on signed api` });
+        continue;
+      }
+      if (!sig && opts?.requireSignature) {
+        issues.push({ index, api, signature: "", reason: "missing thinkingSignature on signed api" });
         continue;
       }
       if (RESPONSES_API.test(api) && sig) {
@@ -185,7 +196,7 @@ export interface PrepareTailOptions {
  * Make a raw tail safe to splice: whole pairs only, optional pair-level pruning, thinking routed by
  * dialect, starts on a user turn, ends on a completed assistant `stop`. Returns [] if nothing survives.
  *  - plaintext_inject: real thinking blocks kept with normalized `thinkingSignature: "reasoning_content"`;
- *    foreign `redacted_thinking` blocks stripped; signed-api turns (incl. api backfilled from
+ *    foreign `redacted_thinking` / Pi-format `redacted:true` blocks stripped; signed-api turns (incl. api backfilled from
  *    `closingIdentity`) have thinking stripped instead, never restamped `reasoning_content`.
  *  - signed_boundary / none: thinking + every *signature field stripped (signatures do not survive a
  *    rewritten prefix); assistant turns left empty are dropped.
@@ -233,7 +244,7 @@ export function prepareTail(raw: Msg[], o: PrepareTailOptions): { messages: Msg[
       }
       const content = (m.content ?? [])
         .filter((c: Msg) => {
-          if (c.type === "redacted_thinking") {
+          if (c.type === "redacted_thinking" || c.redacted === true) {
             report.strippedThinking++;
             return false;
           }
