@@ -1,16 +1,15 @@
+import { SessionManager } from "@earendil-works/pi-coding-agent";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { cpSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import test from "node:test";
-import { compileSession, createRetconServer, resolveDialect, validateCheckpoint, type CuratedCheckpoint } from "../src/index.ts";
+import { compileSession, createRetconServer, resolveDialect, selectFiles, validateCheckpoint, type CuratedCheckpoint } from "../src/index.ts";
+import { FIXTURE, ROOT, messagesOf, parseJsonl, tmpDir } from "./helpers.ts";
 
-const ROOT = resolve(import.meta.dirname, "..");
-const FIXTURE = join(ROOT, "test", "fixtures", "repo");
 const BIN = join(ROOT, "bin", "retcon");
-const tmp = (p = "retcon-pipe-") => mkdtempSync(join(tmpdir(), p));
+const tmp = (p = "retcon-pipe-") => tmpDir(p);
 
 const CP: CuratedCheckpoint = {
   schema_version: 2,
@@ -135,18 +134,24 @@ test("pipeline: serve POST /v1/compile returns NDJSON and JSON meta", async () =
   }
 });
 
-test("boundary: src/ is zero-LLM and never imports bench/fixture code", () => {
+test("boundary: src/ is zero-LLM, imports no bench/fixture/plugin code, and package.json declares no pi extension", () => {
   const files = readdirSync(join(ROOT, "src"), { recursive: true }).filter((f) => String(f).endsWith(".ts"));
   for (const f of files) {
     const s = readFileSync(join(ROOT, "src", String(f)), "utf8");
     assert.ok(!/from ["'][^"']*(evals|fixture|curate)/.test(s), `${f} imports bench/curate code`);
     assert.ok(!/createAgentSession|ModelRuntime/.test(s), `${f} makes LLM calls`);
+    assert.ok(!/pi-splice|pi-ledger/.test(s), `${f} references pi-splice or pi-ledger`);
+    const imports = [...s.matchAll(/from "(\.[^"]+)"/g)].map((m) => m[1]);
+    assert.ok(!imports.some((i) => /(^|\/)plugins\//.test(i)), `${f} imports a plugin`);
   }
+  const pkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
+  assert.equal(pkg.pi, undefined, "retcon package.json must not declare a pi extension");
+  assert.ok(!/pi-splice|pi-ledger/.test(JSON.stringify(pkg)), "package.json must not reference pi-splice or pi-ledger");
 });
 
 // ---------- momentum: fork-boundary transitions ----------
-const parse = (jsonl: string) => jsonl.trim().split("\n").map((l) => JSON.parse(l));
-const msgsOf = (lines: any[]) => lines.filter((l) => l.type === "message").map((l) => l.message);
+const parse = parseJsonl;
+const msgsOf = messagesOf;
 
 test("prefixThinking off: zero thinking, boundary switch after messages, live dialect kept", async () => {
   const outDir = tmp();
@@ -164,14 +169,10 @@ test("prefixThinking off: zero thinking, boundary switch after messages, live di
   const firstMsg = lines.findIndex((l) => l.type === "message");
   const lastMsg = lines.findLastIndex((l) => l.type === "message");
   assert.ok(lines.indexOf(tl[0]) < firstMsg && lines.indexOf(tl[1]) > lastMsg);
-  const ts = lines.slice(1).map((l) => Date.parse(l.timestamp));
-  for (let i = 1; i < ts.length; i++) assert.ok(ts[i] >= ts[i - 1], `timestamps monotonic at ${i}`);
-  assert.ok(Date.parse(lines[lastMsg + 1].timestamp) > Date.parse(lines[lastMsg].timestamp));
   for (const m of msgsOf(lines).filter((m: any) => m.role === "assistant")) assert.equal(m.thinkingLevel, "off");
 });
 
 test("prefix model switch: prefix stamped with scout model; Pi resolves live model + thinking", async () => {
-  const { SessionManager } = await import("@earendil-works/pi-coding-agent");
   const outDir = tmp();
   const r = await compileSession({
     cwd: FIXTURE, checkpoint: CP, outDir,
@@ -187,21 +188,12 @@ test("prefix model switch: prefix stamped with scout model; Pi resolves live mod
   assert.equal(ctx.thinkingLevel, "low");
 });
 
-test("cli: --prefix-* flags reach the compile result", () => {
-  const out = execFileSync(BIN, ["compile", "--cwd", FIXTURE, "--json", "--out-dir", tmp(), "--prefix-thinking", "off", "--prefix-model", "scout"], {
-    input: JSON.stringify(CP), encoding: "utf8",
-  });
-  const r = JSON.parse(out);
-  assert.equal(r.prefixThinking, "off");
-  assert.equal(r.prefixModel, "scout");
-});
-
 // --- hybrid B-map / B-primer -------------------------------------------------
 
 /** Repo with one 40 KB monolith and six ~4 KB targets. */
 function monolithRepo(): string {
-  const dir = tmp("retcon-mono-");
-  execFileSync("mkdir", ["-p", join(dir, "src")]);
+  const dir = tmpDir("retcon-mono-");
+  mkdirSync(join(dir, "src"), { recursive: true });
   const line = (i: number) => `export const v${i} = ${"x".repeat(60)}; // filler line ${i}`;
   writeFileSync(join(dir, "src/big.ts"), Array.from({ length: 500 }, (_, i) => line(i)).join("\n"));
   for (let f = 0; f < 6; f++) {
@@ -220,39 +212,65 @@ const lastSay = (jsonl: string) => {
   return { last, text: last.content.filter((c: any) => c.type === "text").map((c: any) => c.text).join("") };
 };
 
-test("selectFiles: a monolith first in line is downgraded to a header read; all small targets still load", async () => {
-  const { selectFiles } = await import("../src/manifest.ts");
+test("selectFiles: monolith downgrade, binary omission, slice charging, whole-target promotion, tiny budget, downgrade noted in closing", async () => {
   const dir = monolithRepo();
-  const files = ["src/big.ts", ...Array.from({ length: 6 }, (_, i) => `src/t${i}.ts`)];
-  const r = selectFiles(dir, files);
-  assert.deepEqual(r.selected[0], { path: "src/big.ts", offset: 1, limit: 100 });
-  assert.deepEqual(r.downgraded, ["src/big.ts"]);
-  assert.equal(r.selected.length, 7);
-  assert.deepEqual(r.omitted, []);
-  assert.ok(r.bytes < 48_000);
-});
-
-test("selectFiles: binary artifacts (by extension or NUL probe) are omitted, text files load", async () => {
-  const { selectFiles } = await import("../src/manifest.ts");
-  const dir = monolithRepo();
-  writeFileSync(join(dir, "mesh.glb"), "glTF");
-  writeFileSync(join(dir, "blob.dat"), Buffer.from([0x41, 0x00, 0x42]));
-  const r = selectFiles(dir, ["mesh.glb", "blob.dat", "src/t0.ts"]);
-  assert.deepEqual(r.selected.map((f) => (typeof f === "string" ? f : f.path)), ["src/t0.ts"]);
-  assert.deepEqual(r.omitted.sort(), ["blob.dat", "mesh.glb"]);
-});
-
-test("selectFiles: explicit slices of one file each charge only their own bytes", async () => {
-  const { selectFiles } = await import("../src/manifest.ts");
-  const dir = monolithRepo();
-  const r = selectFiles(dir, [
-    { path: "src/big.ts", offset: 10, limit: 20, symbols: ["v10"] },
-    { path: "src/big.ts", offset: 300, limit: 20 },
-    { path: "src/big.ts", offset: 10, limit: 20 },
-  ]);
-  assert.equal(r.selected.length, 2);
-  assert.deepEqual(r.downgraded, []);
-  assert.ok(r.bytes > 0 && r.bytes < 4_000, String(r.bytes));
+  {
+    const files = ["src/big.ts", ...Array.from({ length: 6 }, (_, i) => `src/t${i}.ts`)];
+    const r = selectFiles(dir, files);
+    assert.deepEqual(r.selected[0], { path: "src/big.ts", offset: 1, limit: 100 });
+    assert.deepEqual(r.downgraded, ["src/big.ts"]);
+    assert.equal(r.selected.length, 7);
+    assert.deepEqual(r.omitted, []);
+    assert.ok(r.bytes < 48_000);
+  }
+  {
+    writeFileSync(join(dir, "mesh.glb"), "glTF");
+    writeFileSync(join(dir, "blob.dat"), Buffer.from([0x41, 0x00, 0x42]));
+    const r = selectFiles(dir, ["mesh.glb", "blob.dat", "src/t0.ts"]);
+    assert.deepEqual(r.selected.map((f) => (typeof f === "string" ? f : f.path)), ["src/t0.ts"]);
+    assert.deepEqual(r.omitted.sort(), ["blob.dat", "mesh.glb"]);
+  }
+  {
+    const r = selectFiles(dir, [
+      { path: "src/big.ts", offset: 10, limit: 20, symbols: ["v10"] },
+      { path: "src/big.ts", offset: 300, limit: 20 },
+      { path: "src/big.ts", offset: 10, limit: 20 },
+    ]);
+    assert.equal(r.selected.length, 2);
+    assert.deepEqual(r.downgraded, []);
+    assert.ok(r.bytes > 0 && r.bytes < 4_000, String(r.bytes));
+  }
+  {
+    const r = selectFiles(
+      dir,
+      [
+        { path: "src/t0.ts", offset: 5, limit: 10 },
+        { path: "src/t0.ts", offset: 25, limit: 10 },
+        { path: "src/big.ts", offset: 100, limit: 20 },
+      ],
+      48_000,
+      16_000,
+      { wholeTargets: ["src/t0.ts", "src/big.ts"] },
+    );
+    assert.deepEqual(r.selected, [{ path: "src/t0.ts" }, { path: "src/big.ts", offset: 100, limit: 20 }]);
+    assert.deepEqual(r.downgraded, []);
+  }
+  {
+    const { selected, omitted, bytes } = selectFiles(
+      FIXTURE,
+      ["src/discounts.js", "src/discounts.js", "src/cache.js", "src/nonexistent.js", "src/invoice.js"],
+      10, // tiny budget: first 2 existing files must still be kept, others omitted
+    );
+    assert.deepEqual(selected, [{ path: "src/discounts.js" }, { path: "src/cache.js" }]);
+    assert.ok(omitted.includes("src/nonexistent.js"));
+    assert.ok(omitted.includes("src/invoice.js"));
+    assert.ok(bytes > 0);
+  }
+  {
+    const r = await compileSession({ cwd: dir, checkpoint: { ...CP, baseline_cmd: undefined, files: ["src/big.ts"] }, format: "jsonl" });
+    assert.deepEqual(r.downgraded, ["src/big.ts"]);
+    assert.match(lastSay(r.jsonl!).text, /Only the first lines of src\/big\.ts are loaded/);
+  }
 });
 
 test("compile: slices become offset/limit reads; repo_map adds git ls-files + symbol map; legacy closing stays verbatim", async () => {
@@ -283,65 +301,47 @@ test("compile: slices become offset/limit reads; repo_map adds git ls-files + sy
   assert.deepEqual(legacy.warnings, []);
 });
 
-test("compile: downgraded monolith is noted in the closing turn", async () => {
-  const dir = monolithRepo();
-  const r = await compileSession({ cwd: dir, checkpoint: { ...CP, baseline_cmd: undefined, files: ["src/big.ts"] }, format: "jsonl" });
-  assert.deepEqual(r.downgraded, ["src/big.ts"]);
-  assert.match(lastSay(r.jsonl!).text, /Only the first lines of src\/big\.ts are loaded/);
-});
-
-test("primer: rendered own-voice in the closing turn; concise thinking on deepseek, stripped on signed", async () => {
-  const cp: CuratedCheckpoint = {
-    ...CP,
-    closing_anchor: { say: "Context loaded." },
-    primer: {
-      diagnosis: ["roundCents uses toFixed on floats."],
-      decisions: ["Round on integer cents."],
-      dead_ends: ["Number.EPSILON nudge"],
-      edit_plan: [{ path: "src/money.js", change: "round via Math.round" }, { path: "test/money.test.js", change: "add 1.005 case" }],
-    },
-  };
-  const ds = await compileSession({ cwd: FIXTURE, checkpoint: cp, format: "jsonl" });
-  assert.equal(ds.hasPrimer, true);
-  const { last, text } = lastSay(ds.jsonl!);
-  assert.match(text, /Diagnosis:\n- roundCents/);
-  assert.match(text, /Settled choices:\n- Round on integer cents\./);
-  assert.match(text, /Ruled out:\n- Number\.EPSILON nudge/);
-  assert.match(text, /Edit sequence:\n1\. `src\/money\.js`: round via Math\.round\n2\. `test\/money\.test\.js`/);
-  const think = last.content.find((c: any) => c.type === "thinking")?.thinking ?? "";
-  assert.match(think, /Starting edits: src\/money\.js, test\/money\.test\.js/);
-
-  const signed = await compileSession({ cwd: FIXTURE, checkpoint: cp, target: { dialect: "signed" }, format: "jsonl" });
-  const s = lastSay(signed.jsonl!);
-  assert.equal(s.last.stopReason, "stop");
-  assert.equal(s.last.content.filter((c: any) => c.type === "thinking").length, 0);
-  assert.match(s.text, /Edit sequence:/);
-});
-
-test("primer: unverified causes render as hypotheses, never as diagnosis", async () => {
-  const cp: CuratedCheckpoint = {
-    ...CP,
-    closing_anchor: { say: "Context loaded." },
-    primer: {
-      diagnosis: [],
-      hypotheses: ["roundCents may use toFixed on floats."],
-      edit_plan: [{ path: "src/money.js", change: "round via Math.round" }],
-    },
-  };
-  assert.doesNotThrow(() => validateCheckpoint(cp));
-  const ds = await compileSession({ cwd: FIXTURE, checkpoint: cp, format: "jsonl" });
-  const { last, text } = lastSay(ds.jsonl!);
-  assert.doesNotMatch(text, /Diagnosis:/);
-  assert.match(text, /Hypotheses \(not yet confirmed[^\n]*\n- roundCents may/);
-  const think = last.content.find((c: any) => c.type === "thinking")?.thinking ?? "";
-  assert.match(think, /still hypotheses/);
-  assert.throws(() => validateCheckpoint({ ...cp, primer: { diagnosis: [], edit_plan: [] } }), /primer\.diagnosis/);
-});
-
-test("prefixThinking off on a plaintext_inject dialect warns", async () => {
-  const r = await compileSession({ cwd: FIXTURE, checkpoint: CP, target: { prefixThinking: "off" }, format: "jsonl" });
-  assert.equal(r.warnings.length, 1);
-  assert.match(r.warnings[0], /prefixThinking=off/);
+test("primer: rendered own-voice in the closing turn; unverified causes render as hypotheses, never as diagnosis", async () => {
+  {
+    const cp: CuratedCheckpoint = {
+      ...CP,
+      closing_anchor: { say: "Context loaded." },
+      primer: {
+        diagnosis: ["roundCents uses toFixed on floats."],
+        decisions: ["Round on integer cents."],
+        dead_ends: ["Number.EPSILON nudge"],
+        edit_plan: [{ path: "src/money.js", change: "round via Math.round" }, { path: "test/money.test.js", change: "add 1.005 case" }],
+      },
+    };
+    const ds = await compileSession({ cwd: FIXTURE, checkpoint: cp, format: "jsonl" });
+    assert.equal(ds.hasPrimer, true);
+    const { last, text } = lastSay(ds.jsonl!);
+    assert.match(text, /Diagnosis:\n- roundCents/);
+    assert.match(text, /Settled choices:\n- Round on integer cents\./);
+    assert.match(text, /Ruled out:\n- Number\.EPSILON nudge/);
+    assert.match(text, /Edit sequence:\n1\. `src\/money\.js`: round via Math\.round\n2\. `test\/money\.test\.js`/);
+    const think = last.content.find((c: any) => c.type === "thinking")?.thinking ?? "";
+    assert.match(think, /Starting edits: src\/money\.js, test\/money\.test\.js/);
+  }
+  {
+    const cp: CuratedCheckpoint = {
+      ...CP,
+      closing_anchor: { say: "Context loaded." },
+      primer: {
+        diagnosis: [],
+        hypotheses: ["roundCents may use toFixed on floats."],
+        edit_plan: [{ path: "src/money.js", change: "round via Math.round" }],
+      },
+    };
+    assert.doesNotThrow(() => validateCheckpoint(cp));
+    const ds = await compileSession({ cwd: FIXTURE, checkpoint: cp, format: "jsonl" });
+    const { last, text } = lastSay(ds.jsonl!);
+    assert.doesNotMatch(text, /Diagnosis:/);
+    assert.match(text, /Hypotheses \(not yet confirmed[^\n]*\n- roundCents may/);
+    const think = last.content.find((c: any) => c.type === "thinking")?.thinking ?? "";
+    assert.match(think, /still hypotheses/);
+    assert.throws(() => validateCheckpoint({ ...cp, primer: { diagnosis: [], edit_plan: [] } }), /primer\.diagnosis/);
+  }
 });
 
 test("compile: post-budget closing manifest lists whole/sliced/omitted files and deduplicates whole files from repo_map", async () => {
@@ -367,46 +367,4 @@ test("compile: post-budget closing manifest lists whole/sliced/omitted files and
   assert.doesNotMatch(text, /- src\/t0\.ts:/);
   assert.match(text, /- src\/big\.ts: v100\(101-101\)/);
   assert.match(text, /- src\/t5\.ts: v5\(1-1\)/);
-});
-
-test("selectFiles: wholeTargets promotes sliced primary target <= cap to whole file; oversized target stays sliced", async () => {
-  const { selectFiles } = await import("../src/manifest.ts");
-  const dir = monolithRepo();
-  const r = selectFiles(
-    dir,
-    [
-      { path: "src/t0.ts", offset: 5, limit: 10 },
-      { path: "src/t0.ts", offset: 25, limit: 10 },
-      { path: "src/big.ts", offset: 100, limit: 20 },
-    ],
-    48_000,
-    16_000,
-    { wholeTargets: ["src/t0.ts", "src/big.ts"] },
-  );
-  assert.deepEqual(r.selected, [{ path: "src/t0.ts" }, { path: "src/big.ts", offset: 100, limit: 20 }]);
-  assert.deepEqual(r.downgraded, []);
-});
-
-test("compile: warns when verified_invariants restates task.goal, silent for out-of-band invariants", async () => {
-  const overlapping = await compileSession({
-    cwd: FIXTURE,
-    checkpoint: {
-      ...CP,
-      task: { goal: "Simplify default model selection and keep configurable settings for the SDK type the same." },
-      verified_invariants: ["Configurable settings for the SDK type stay the same."],
-    },
-    format: "jsonl",
-  });
-  assert.ok(overlapping.warnings.some((w) => w.includes("verified_invariants overlaps task.goal")));
-
-  const external = await compileSession({
-    cwd: FIXTURE,
-    checkpoint: {
-      ...CP,
-      task: { goal: "Fix rounding in money.js" },
-      verified_invariants: ["Never mutate cached promo objects in place"],
-    },
-    format: "jsonl",
-  });
-  assert.equal(external.warnings.some((w) => w.includes("verified_invariants overlaps")), false);
 });

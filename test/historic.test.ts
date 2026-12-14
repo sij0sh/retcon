@@ -12,7 +12,6 @@ import {
   loadPiContextAt,
   loadPiMessages,
   piAncestryComplete,
-  prepareTail,
   validateHistoricSliceSet,
   type HistoricSlice,
   type HistoricSliceSet,
@@ -80,7 +79,7 @@ function slice(over: Partial<HistoricSlice> = {}): HistoricSlice {
   return { ...load("valid-full.json").slices[0], ...over };
 }
 
-test("historic: golden fixtures — valid-* pass, invalid-* fail", () => {
+test("historic: golden fixtures pass/fail; tolerant reader accepts minimal/unknown fields but type-checks known fields", () => {
   const files = readdirSync(FIXTURES);
   assert.ok(files.some((f) => f.startsWith("valid-")) && files.some((f) => f.startsWith("invalid-")));
   for (const f of files) {
@@ -89,9 +88,6 @@ test("historic: golden fixtures — valid-* pass, invalid-* fail", () => {
   }
   assert.throws(() => validateHistoricSliceSet(load("invalid-missing-slice-id.json")), /slice_id: required/);
   assert.throws(() => validateHistoricSliceSet({}), /slices: required/);
-});
-
-test("historic: tolerant reader — minimal payload and unknown producer fields both accepted", () => {
   assert.doesNotThrow(() => validateHistoricSliceSet({ slices: [{ slice_id: "s1", summary: "..." }] }));
   const full = load("valid-full.json");
   const extra = {
@@ -143,7 +139,7 @@ test("historic: gitSnapshotRunner reads as of sha / snapshot, never live disk; b
   }
 });
 
-test("historic: loadPiContextAt follows the leaf's branch and Pi's compaction view", () => {
+test("historic: loadPiContextAt follows the leaf's branch and Pi's compaction view; loadPiMessages defaults to the active leaf", () => {
   const file = piSession();
   const ctx = loadPiContextAt(file, "a2");
   const texts = ctx.map(text);
@@ -153,21 +149,10 @@ test("historic: loadPiContextAt follows the leaf's branch and Pi's compaction vi
   assert.ok(!texts.some((t) => /abandoned/.test(t)), "sibling branch excluded");
   assert.deepEqual(loadPiContextAt(file, "a3").map(text).slice(-2), ["abandoned branch", "abandoned answer"]);
   assert.throws(() => loadPiContextAt(file, "nope"), /not found/);
-});
+  const leafTexts = loadPiMessages(file).map(text);
+  assert.deepEqual(leafTexts.slice(-2), ["abandoned branch", "abandoned answer"]);
+  assert.ok(!leafTexts.some((x) => /DeadlockError|init lock\./.test(x)), "sibling branch excluded");
 
-test("prune: loadPiMessages walks only the active leaf's branch (no abandoned /tree siblings)", () => {
-  const texts = loadPiMessages(piSession()).map(text);
-  assert.deepEqual(texts.slice(-2), ["abandoned branch", "abandoned answer"]);
-  assert.ok(!texts.some((t) => /DeadlockError|init lock\./.test(t)), "sibling branch excluded");
-});
-
-test("historic: prepareTail 'historic' keeps errored retries; 'live' drops them; closingText closes toolResult ends", () => {
-  const ctx = loadPiContextAt(piSession(), "a2");
-  const errs = (ms: Msg[]) => ms.filter((m) => m.role === "toolResult" && m.isError).length;
-  assert.equal(errs(prepareTail(ctx, { dialect: "plaintext_inject", prune: "historic" }).messages), 1);
-  assert.equal(errs(prepareTail(ctx, { dialect: "plaintext_inject" }).messages), 0);
-  const cut = prepareTail(ctx.slice(0, -1), { dialect: "none", prune: "historic", closingText: "STATE LOADED" }).messages;
-  assert.equal(text(cut.at(-1)!), "STATE LOADED");
 });
 
 test("historic: native eligibility inferred from in-file ancestry (missing entry / dangling parent → synthetic)", async () => {

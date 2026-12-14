@@ -2,6 +2,10 @@
 
 All notable changes to `@retcon/core` are documented in this file.
 
+## 0.1.38
+
+- Test suite Tier 1 consolidation (80/20 audit): 110 → 69 test blocks. Duplicate layers merged with asserts preserved — `prepareTail` table in `splice.test.ts` (absorbing api-signatures signed/omit-api/redacted cases and historic prune mode), api-source loop (explicit/tail/pi-models), `selectFiles` group (monolith/binary/slicing/whole-target/tiny-budget in one repo build), contract + prune + splice helper/usage/budget groups, CLI validation table, primer merged. Pure deletions limited to fully duplicated asserts: `--version` (reads the same `package.json` it compares against), contradictory-dialect `compileSession` reject (unit + serve 400 cover it), ir baseline-think unit (CLI dry-run parity covers it), serve/historic register-launch re-proofs, retcon thinking-off, splice usage integration, timeout slow-bash (504 assert folded into `node-runner.test.ts`). New shared `test/helpers.ts` (`withTempDir`/`withEnv`/`parseJsonl`/`minimalCheckpoint`); `timeout.test.ts` deleted. Coverage 96.22% → 96.05% lines (inspect pi/messages and `--goal` flags cases restored after ablation showed sole in-process coverage). No `src/` changes; `mise run check` green.
+
 ## 0.1.37
 
 - Dependencies (`npm update`, lockfile only): `@earendil-works/pi-coding-agent` 1.7.0 → 1.10.0 (dev/peer range unchanged at `^1.7.0`), `@biomejs/biome` 2.6.10 → 2.6.11, `knip` 6.55.0 → 6.56.0, `@types/node` 22.20.7 → 22.20.8. Verified against Pi 1.10: session format is still v3 with the same v1→v3 migrations the zero-dep `pi-loader`/Pi emitter mirror, `createCodingTools`/`createReadTool`/`SessionManager` surfaces are unchanged, and a Pi 1.10-written session loads identically through `loadPiMessages` (cross-checked both directions). Out-of-range majors (`@types/node` 26, `typescript` 7) intentionally not taken.

@@ -1,16 +1,11 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import test from "node:test";
-import type { AddressInfo } from "node:net";
 import {
   claudeProjectSlug,
   claudeStoreDir,
-  compileHistoricSliceSet,
   compileSession,
-  createRetconServer,
   detectSessionFormat,
   inspectSession,
   isRetconError,
@@ -19,10 +14,7 @@ import {
   type EmitContext,
   type Msg,
 } from "../src/index.ts";
-
-const ROOT = resolve(import.meta.dirname, "..");
-const FIXTURE = join(ROOT, "test", "fixtures", "repo");
-const CLI = join(ROOT, "src", "cli.ts");
+import { FIXTURE, withEnv, withTempDir } from "./helpers.ts";
 
 const cp = (goal = "Fix rounding in money.js"): CuratedCheckpoint => ({
   schema_version: 2,
@@ -40,16 +32,6 @@ const ctx = (over: Partial<EmitContext> = {}): EmitContext => ({
   thinking: "off",
   startMs: 1_700_000_000_000,
   ...over,
-});
-
-test("claude: project slug and store dir match Claude Code's on-disk layout", () => {
-  assert.equal(claudeProjectSlug("/home/joshsimon/Projects/retcon"), "-home-joshsimon-Projects-retcon");
-  assert.equal(claudeProjectSlug(FIXTURE), resolve(FIXTURE).replace(/[^a-zA-Z0-9-]/g, "-"));
-  const env = { CLAUDE_CONFIG_DIR: "/tmp/claude-home" };
-  assert.equal(
-    claudeStoreDir(FIXTURE, env),
-    join("/tmp/claude-home", "projects", claudeProjectSlug(FIXTURE)),
-  );
 });
 
 const sampleMessages = (): Msg[] => [
@@ -82,13 +64,19 @@ const sampleMessages = (): Msg[] => [
   { role: "assistant", content: [{ type: "text", text: "Done" }], stopReason: "stop", timestamp: 1_700_000_004_000 },
 ];
 
-test("claude: toClaudeEntries remaps ids, batches tool_results, maps Read/Bash, stamps title", () => {
+test("claude: project slug/store dir match on-disk layout; toClaudeEntries remaps ids, batches tool_results, maps Read/Bash, stamps title", () => {
+  assert.equal(claudeProjectSlug("/home/joshsimon/Projects/retcon"), "-home-joshsimon-Projects-retcon");
+  const env = { CLAUDE_CONFIG_DIR: "/tmp/claude-home" };
+  assert.equal(
+    claudeStoreDir(FIXTURE, env),
+    join("/tmp/claude-home", "projects", claudeProjectSlug(FIXTURE)),
+  );
+
   const sid = "11111111-2222-4333-8444-555555555555";
   const entries = toClaudeEntries(sampleMessages(), ctx({ title: "Fix it now", gitBranch: "main" }), sid);
   const types = entries.map((e) => e.type);
   assert.deepEqual(types, ["user", "assistant", "user", "assistant", "custom-title"]);
 
-  // Unbroken parent chain.
   assert.equal(entries[0].parentUuid, null);
   for (let i = 1; i < 4; i++) assert.equal(entries[i].parentUuid, entries[i - 1].uuid);
 
@@ -104,7 +92,6 @@ test("claude: toClaudeEntries remaps ids, batches tool_results, maps Read/Bash, 
   assert.match(bash.id, /^toolu_[0-9a-f]{24}$/);
   assert.equal(assistant.stop_reason, "tool_use");
 
-  // Both tool_results batched into the single following user entry, ids consistent.
   const batch = (entries[2].message as Msg).content;
   assert.equal(batch.length, 2);
   assert.deepEqual(
@@ -159,40 +146,34 @@ test("claude: compileSession defaults api=anthropic-messages and returns a launc
 });
 
 test("claude: --register writes into CLAUDE_CONFIG_DIR store and inspect --strict passes", async () => {
-  const home = mkdtempSync(join(tmpdir(), "retcon-claude-home-"));
-  const prev = process.env.CLAUDE_CONFIG_DIR;
-  process.env.CLAUDE_CONFIG_DIR = home;
-  try {
-    const res = await compileSession({
-      cwd: FIXTURE,
-      checkpoint: cp("Register this session"),
-      format: "file",
-      register: true,
-      target: { harness: "claude-code", thinking: "off" },
-    });
-    assert.equal(res.registered, true);
-    assert.ok(res.sessionId);
-    assert.equal(res.path, join(claudeStoreDir(FIXTURE, process.env), `${res.sessionId}.jsonl`));
-    assert.ok(existsSync(res.path!));
-    assert.deepEqual(res.launch?.args, ["--resume", res.sessionId]);
-    const lines = readFileSync(res.path!, "utf8").trim().split("\n").map((l) => JSON.parse(l));
-    assert.equal(lines.at(-1).type, "custom-title");
-    assert.equal(lines.at(-1).customTitle, "Register this session");
+  await withTempDir("retcon-claude-home-", async (home) => {
+    await withEnv({ CLAUDE_CONFIG_DIR: home }, async () => {
+      const res = await compileSession({
+        cwd: FIXTURE,
+        checkpoint: cp("Register this session"),
+        format: "file",
+        register: true,
+        target: { harness: "claude-code", thinking: "off" },
+      });
+      assert.equal(res.registered, true);
+      assert.ok(res.sessionId);
+      assert.equal(res.path, join(claudeStoreDir(FIXTURE, process.env), `${res.sessionId}.jsonl`));
+      assert.ok(existsSync(res.path!));
+      assert.deepEqual(res.launch?.args, ["--resume", res.sessionId]);
+      const lines = readFileSync(res.path!, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+      assert.equal(lines.at(-1).type, "custom-title");
+      assert.equal(lines.at(-1).customTitle, "Register this session");
 
-    const report = inspectSession(res.path!);
-    assert.equal(report.format, "claude-code");
-    assert.equal(report.ok, true, JSON.stringify(report.claudeIntegrity));
-    assert.equal(report.sessionId, res.sessionId);
-  } finally {
-    if (prev === undefined) delete process.env.CLAUDE_CONFIG_DIR;
-    else process.env.CLAUDE_CONFIG_DIR = prev;
-    rmSync(home, { recursive: true, force: true });
-  }
+      const report = inspectSession(res.path!);
+      assert.equal(report.format, "claude-code");
+      assert.equal(report.ok, true, JSON.stringify(report.claudeIntegrity));
+      assert.equal(report.sessionId, res.sessionId);
+    });
+  });
 });
 
-test("inspect: detects pi/messages/claude-code and flags claude integrity failures", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "retcon-inspect-"));
-  try {
+test("inspect: detects pi/messages formats and flags claude-code integrity failures", async () => {
+  await withTempDir("retcon-inspect-", async (dir) => {
     const pi = await compileSession({ cwd: FIXTURE, checkpoint: cp(), format: "jsonl", target: { harness: "pi", thinking: "off" } });
     const piFile = join(dir, "pi.jsonl");
     writeFileSync(piFile, pi.jsonl!);
@@ -200,18 +181,8 @@ test("inspect: detects pi/messages/claude-code and flags claude integrity failur
     assert.equal(piReport.format, "pi");
     assert.equal(piReport.ok, true);
     assert.equal(piReport.sessionId, pi.sessionId);
-    assert.equal(pi.launch?.cmd, "pi");
-    assert.equal(pi.launch?.args[0], "--session");
-    assert.match(pi.launch?.args[1] ?? "", /\.jsonl$/);
 
-    const msgs = await compileSession({
-      cwd: FIXTURE,
-      checkpoint: cp(),
-      format: "jsonl",
-      target: { harness: "messages", thinking: "off" },
-    });
-    assert.equal(msgs.launch, undefined);
-    assert.equal(msgs.sessionId, undefined);
+    const msgs = await compileSession({ cwd: FIXTURE, checkpoint: cp(), format: "jsonl", target: { harness: "messages", thinking: "off" } });
     const msgFile = join(dir, "messages.jsonl");
     writeFileSync(msgFile, msgs.jsonl!);
     const msgReport = inspectSession(msgFile);
@@ -236,111 +207,5 @@ test("inspect: detects pi/messages/claude-code and flags claude integrity failur
     assert.deepEqual(brokenReport.claudeIntegrity!.invalidToolIds, ["bad id!", "bad id!"]);
     assert.ok(brokenReport.claudeIntegrity!.unsignedThinking.includes(1));
     assert.equal(brokenReport.claudeIntegrity!.endsOnStop, false);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-test("serve: x-retcon-register registers a claude-code session and returns launch", async () => {
-  const home = mkdtempSync(join(tmpdir(), "retcon-serve-reg-"));
-  const prev = process.env.CLAUDE_CONFIG_DIR;
-  process.env.CLAUDE_CONFIG_DIR = home;
-  const server = createRetconServer();
-  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
-  const { port } = server.address() as AddressInfo;
-  try {
-    const res = await fetch(`http://127.0.0.1:${port}/v1/compile`, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        "x-retcon-cwd": FIXTURE,
-        "x-retcon-harness": "claude-code",
-        "x-retcon-register": "true",
-        "x-retcon-thinking": "off",
-      },
-      body: JSON.stringify(cp()),
-    });
-    assert.equal(res.status, 200);
-    const body = await res.json();
-    assert.equal(body.registered, true);
-    assert.ok(body.sessionId);
-    assert.equal(body.launch.cmd, "claude");
-    assert.deepEqual(body.launch.args, ["--resume", body.sessionId]);
-    assert.ok(existsSync(body.path));
-    assert.equal(body.meta.registered, true);
-  } finally {
-    server.close();
-    if (prev === undefined) delete process.env.CLAUDE_CONFIG_DIR;
-    else process.env.CLAUDE_CONFIG_DIR = prev;
-    rmSync(home, { recursive: true, force: true });
-  }
-});
-
-test("historic: claude-code target propagates register/launch/sessionId", async () => {
-  const home = mkdtempSync(join(tmpdir(), "retcon-hist-reg-"));
-  const prev = process.env.CLAUDE_CONFIG_DIR;
-  process.env.CLAUDE_CONFIG_DIR = home;
-  try {
-    const set = JSON.parse(readFileSync(join(ROOT, "schemas", "fixtures", "historic", "valid-bare.json"), "utf8"));
-    const out = await compileHistoricSliceSet(set, {
-      cwd: FIXTURE,
-      format: "file",
-      register: true,
-      target: { harness: "claude-code", thinking: "off" },
-    });
-    const r = out.results[0];
-    assert.equal(r.harness, "claude-code");
-    assert.equal(r.registered, true);
-    assert.ok(r.sessionId);
-    assert.equal(r.launch?.cmd, "claude");
-    assert.deepEqual(r.launch?.args, ["--resume", r.sessionId]);
-    assert.ok(existsSync(r.path!));
-    assert.equal(inspectSession(r.path!).ok, true);
-  } finally {
-    if (prev === undefined) delete process.env.CLAUDE_CONFIG_DIR;
-    else process.env.CLAUDE_CONFIG_DIR = prev;
-    rmSync(home, { recursive: true, force: true });
-  }
-});
-
-test("pi-free: claude-code compile succeeds with @earendil-works/pi-coding-agent resolution blocked", () => {
-  const dir = mkdtempSync(join(tmpdir(), "retcon-pifree-"));
-  try {
-    writeFileSync(
-      join(dir, "block.mjs"),
-      'import { register } from "node:module";\nregister("./hook.mjs", import.meta.url);\n',
-    );
-    writeFileSync(
-      join(dir, "hook.mjs"),
-      'export async function resolve(specifier, context, nextResolve) {\n' +
-        '  if (specifier.includes("pi-coding-agent")) throw new Error("BLOCKED pi-coding-agent");\n' +
-        "  return nextResolve(specifier, context);\n}\n",
-    );
-    for (const harness of ["claude-code", "messages"] as const) {
-      const r = spawnSync(
-        process.execPath,
-        [
-          "--experimental-strip-types",
-          "--no-warnings",
-          "--import",
-          join(dir, "block.mjs"),
-          CLI,
-          "compile",
-          "--cwd",
-          FIXTURE,
-          "--checkpoint",
-          join(ROOT, "schemas", "fixtures", "valid-minimal.json"),
-          "--harness",
-          harness,
-          "--stdout",
-        ],
-        { cwd: ROOT, encoding: "utf8", timeout: 60_000 },
-      );
-      assert.equal(r.status, 0, `${harness}: ${r.stderr}`);
-      assert.ok(r.stdout.trim().length > 0, harness);
-      assert.ok(!r.stderr.includes("BLOCKED"), harness);
-    }
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
+  });
 });

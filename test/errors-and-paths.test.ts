@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -18,7 +18,6 @@ function withTempDirs(fn: (cwd: string, outside: string) => Promise<void> | void
     const base = mkdtempSync(join(tmpdir(), "retcon-paths-"));
     const cwd = join(base, "repo");
     const outside = join(base, "outside");
-    const { mkdirSync } = await import("node:fs");
     mkdirSync(cwd, { recursive: true });
     mkdirSync(outside, { recursive: true });
     try {

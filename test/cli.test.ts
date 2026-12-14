@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
@@ -10,7 +10,6 @@ const ROOT = resolve(import.meta.dirname, "..");
 const CLI = join(ROOT, "src", "cli.ts");
 const FIXTURE_REPO = join(ROOT, "test", "fixtures", "repo");
 const MINIMAL_CP = join(ROOT, "schemas", "fixtures", "valid-minimal.json");
-const PKG_VERSION = (JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")) as { version: string }).version;
 
 function runCli(args: string[], input?: string, env?: NodeJS.ProcessEnv) {
   return spawnSync(process.execPath, ["--experimental-strip-types", "--no-warnings", CLI, ...args], {
@@ -21,13 +20,11 @@ function runCli(args: string[], input?: string, env?: NodeJS.ProcessEnv) {
   });
 }
 
-test("CLI rejects unknown flag with exit code 2 and [INVALID_INPUT]", () => {
-  const r = runCli(["compile", "--modle", "foo"]);
-  assert.equal(r.status, 2);
-  assert.match(r.stderr, /\[INVALID_INPUT\]/);
-});
+test("CLI rejects invalid input, harness, and style with exit 2 (BOM accepted)", () => {
+  const unknown = runCli(["compile", "--modle", "foo"]);
+  assert.equal(unknown.status, 2);
+  assert.match(unknown.stderr, /\[INVALID_INPUT\]/);
 
-test("CLI JSON input: BOM accepted; empty, truncated, missing file → [INVALID_INPUT] exit 2", () => {
   const dry = ["validate", "--cwd", FIXTURE_REPO, "--checkpoint", "-"];
   const bom = runCli(dry, `﻿${readFileSync(MINIMAL_CP, "utf8")}`);
   assert.equal(bom.status, 0, bom.stderr);
@@ -41,12 +38,21 @@ test("CLI JSON input: BOM accepted; empty, truncated, missing file → [INVALID_
     assert.match(r.stderr, /\[INVALID_INPUT\]/);
     assert.match(r.stderr, msg);
   }
-});
 
-test("CLI --version prints package.json version", () => {
-  const r = runCli(["--version"]);
-  assert.equal(r.status, 0);
-  assert.equal(r.stdout.trim(), PKG_VERSION);
+  const start = runCli(["start", "--cwd", FIXTURE_REPO, "--checkpoint", MINIMAL_CP, "--harness", "messages"]);
+  assert.equal(start.status, 2);
+  assert.match(start.stderr, /\[INVALID_HARNESS\]/);
+
+  const outDir = mkdtempSync(join(tmpdir(), "retcon-style-"));
+  try {
+    const style = runCli([
+      "compile", "--cwd", FIXTURE_REPO, "--goal", "x", "--out-dir", outDir, "--prompt-style", "bogus", "--json",
+    ]);
+    assert.equal(style.status, 2, style.stderr);
+    assert.match(style.stderr, /Unknown --prompt-style bogus/);
+  } finally {
+    rmSync(outDir, { recursive: true, force: true });
+  }
 });
 
 test("CLI validate, compile --dry-run, compile --from-context -, and inspect --strict work end-to-end", () => {
@@ -78,7 +84,7 @@ test("CLI validate, compile --dry-run, compile --from-context -, and inspect --s
   const lines = fromCtx.stdout.trim().split("\n");
   assert.ok(lines.length >= 2);
 
-  // 4. compile pi session then inspect --strict
+  // 4. compile pi session (contract prompt style) then inspect --strict
   const outDir = mkdtempSync(join(tmpdir(), "retcon-cli-inspect-"));
   try {
     const compiled = runCli([
@@ -89,17 +95,34 @@ test("CLI validate, compile --dry-run, compile --from-context -, and inspect --s
       MINIMAL_CP,
       "--out-dir",
       outDir,
+      "--prompt-style",
+      "contract",
       "--json",
     ]);
     assert.equal(compiled.status, 0, compiled.stderr);
     const meta = JSON.parse(compiled.stdout);
     assert.ok(meta.fork);
+    assert.equal(meta.promptStyle, "contract");
 
     const inspected = runCli(["inspect", meta.fork, "--strict"]);
     assert.equal(inspected.status, 0, inspected.stderr);
     const report = JSON.parse(inspected.stdout);
     assert.equal(report.ok, true);
     assert.ok(report.messageCount > 0);
+  } finally {
+    rmSync(outDir, { recursive: true, force: true });
+  }
+
+  // 5. compile via --goal/--files flags (no checkpoint file)
+  const flagsDir = mkdtempSync(join(tmpdir(), "retcon-cli-flags-"));
+  try {
+    const flagged = runCli([
+      "compile", "--cwd", FIXTURE_REPO, "--goal", "Fix promo cache mutation",
+      "--files", "src/discounts.js,src/cache.js", "--thinking", "low", "--baseline", "true",
+      "--out-dir", flagsDir, "--json",
+    ]);
+    assert.equal(flagged.status, 0, flagged.stderr);
+    assert.ok(existsSync(JSON.parse(flagged.stdout).fork));
   } finally {
     rmSync(outDir, { recursive: true, force: true });
   }
@@ -145,12 +168,19 @@ test("CLI compile --dry-run parity with compileSession: target promotion, omitte
     assert.ok(baselineStep && "think" in baselineStep, "baseline step carries think when prefix thinking is on");
 
     // Parity: real compile metadata matches the dry-run plan exactly.
-    const real = runCli(["compile", "--cwd", dir, "--checkpoint", cpFile, "--harness", "messages", "--json"], undefined, baseEnv);
+    const real = runCli(
+      ["compile", "--cwd", dir, "--checkpoint", cpFile, "--harness", "messages", "--json",
+        "--prefix-thinking", "off", "--prefix-model", "scout"],
+      undefined,
+      baseEnv,
+    );
     assert.equal(real.status, 0, real.stderr);
     const meta = JSON.parse(real.stdout);
     assert.deepEqual(meta.fileSlices, dryJson.selected);
     assert.deepEqual(meta.omitted, dryJson.omitted);
     assert.deepEqual(meta.downgraded, dryJson.downgraded);
+    assert.equal(meta.prefixThinking, "off");
+    assert.equal(meta.prefixModel, "scout");
 
     // Env budgets must not change dry-run selection (real compile ignores them for --checkpoint input).
     const envDry = dryRun([], { ...baseEnv, RETCON_MAX_SINGLE_FILE_BYTES: "100" });
@@ -218,18 +248,46 @@ test("CLI --register places claude and pi sessions in their native stores", () =
   }
 });
 
-test("CLI start with --harness messages fails with INVALID_HARNESS (no launch spec)", () => {
-  const r = runCli([
-    "start",
-    "--cwd",
-    FIXTURE_REPO,
-    "--checkpoint",
-    MINIMAL_CP,
-    "--harness",
-    "messages",
-  ]);
-  assert.equal(r.status, 2);
-  assert.match(r.stderr, /\[INVALID_HARNESS\]/);
+test("pi-free: claude-code and messages compile succeed with @earendil-works/pi-coding-agent resolution blocked", () => {
+  const dir = mkdtempSync(join(tmpdir(), "retcon-pifree-"));
+  try {
+    writeFileSync(
+      join(dir, "block.mjs"),
+      'import { register } from "node:module";\nregister("./hook.mjs", import.meta.url);\n',
+    );
+    writeFileSync(
+      join(dir, "hook.mjs"),
+      'export async function resolve(specifier, context, nextResolve) {\n' +
+        '  if (specifier.includes("pi-coding-agent")) throw new Error("BLOCKED pi-coding-agent");\n' +
+        "  return nextResolve(specifier, context);\n}\n",
+    );
+    for (const harness of ["claude-code", "messages"] as const) {
+      const r = spawnSync(
+        process.execPath,
+        [
+          "--experimental-strip-types",
+          "--no-warnings",
+          "--import",
+          join(dir, "block.mjs"),
+          CLI,
+          "compile",
+          "--cwd",
+          FIXTURE_REPO,
+          "--checkpoint",
+          MINIMAL_CP,
+          "--harness",
+          harness,
+          "--stdout",
+        ],
+        { cwd: ROOT, encoding: "utf8", timeout: 60_000 },
+      );
+      assert.equal(r.status, 0, `${harness}: ${r.stderr}`);
+      assert.ok(r.stdout.trim().length > 0, harness);
+      assert.ok(!r.stderr.includes("BLOCKED"), harness);
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("createRetconServer refuses non-loopback bind unless allowRemote and authToken are set", () => {

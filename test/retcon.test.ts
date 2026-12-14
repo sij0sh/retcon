@@ -1,12 +1,11 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import test from "node:test";
 import { compileCheckpoint, renderTurn1 } from "../src/compile.ts";
-import { selectFiles, type CuratedCheckpoint } from "../src/manifest.ts";
+import type { CuratedCheckpoint } from "../src/manifest.ts";
 import {
   dropPairs,
   errorRetryIds,
@@ -17,13 +16,13 @@ import {
   uncitedIds,
   type Msg,
 } from "../src/prune.ts";
+import { FIXTURE, tmpDir, withTempDir } from "./helpers.ts";
 
 const ROOT = resolve(import.meta.dirname, "..");
-const FIXTURE = join(ROOT, "test", "fixtures", "repo");
 const BIN = join(ROOT, "bin", "retcon");
 
 function mkTmp(prefix = "retcon-test-"): string {
-  return mkdtempSync(join(tmpdir(), prefix));
+  return tmpDir(prefix);
 }
 
 function makeCall(id: string, name: string, args: Record<string, unknown>, isError = false, text = "ok"): Msg[] {
@@ -43,76 +42,55 @@ function makeCall(id: string, name: string, args: Record<string, unknown>, isErr
   ];
 }
 
-test("manifest: selectFiles enforces budget, deduplicates, and preserves up to 2 targets", () => {
-  const { selected, omitted, bytes } = selectFiles(
-    FIXTURE,
-    [
-      "src/discounts.js",
-      "src/discounts.js",
-      "src/cache.js",
-      "src/nonexistent.js",
-      "src/invoice.js",
-    ],
-    10, // tiny budget: first 2 existing files must still be kept, others omitted
-  );
+test("prune: supersededIds drops earlier reads but never edit/write pairs; errorRetryIds and uncitedIds", () => {
+  {
+    const msgs: Msg[] = [
+      { role: "user", content: [{ type: "text", text: "Fix discounts" }] },
+      ...makeCall("r1", "read", { path: "./src/discounts.js" }),
+      ...makeCall("e1", "edit", { path: "src/discounts.js", oldText: "a", newText: "b" }),
+      ...makeCall("w1", "write", { path: "src/new.js", content: "hi" }),
+      ...makeCall("r2", "read", { path: "src/discounts.js" }),
+    ];
 
-  assert.deepEqual(selected, [{ path: "src/discounts.js" }, { path: "src/cache.js" }]);
-  assert.ok(omitted.includes("src/nonexistent.js"));
-  assert.ok(omitted.includes("src/invoice.js"));
-  assert.ok(bytes > 0);
-});
+    const drop = supersededIds(msgs);
+    assert.deepEqual([...drop], ["r1"]);
+    assert.ok(!drop.has("e1"));
+    assert.ok(!drop.has("w1"));
 
-test("prune: supersededIds drops earlier reads but never drops edit/write pairs", () => {
-  const msgs: Msg[] = [
-    { role: "user", content: [{ type: "text", text: "Fix discounts" }] },
-    ...makeCall("r1", "read", { path: "./src/discounts.js" }),
-    ...makeCall("e1", "edit", { path: "src/discounts.js", oldText: "a", newText: "b" }),
-    ...makeCall("w1", "write", { path: "src/new.js", content: "hi" }),
-    ...makeCall("r2", "read", { path: "src/discounts.js" }),
-  ];
+    const pruned = dropPairs(msgs, drop);
+    const remaining = pairs(pruned).map((p) => p.id);
+    assert.deepEqual(remaining, ["e1", "w1", "r2"]);
+  }
+  {
+    const msgs: Msg[] = [
+      ...makeCall("err_read", "read", { path: "src/typo.js" }, true, "ENOENT"),
+      ...makeCall("ok_read", "read", { path: "src/typo.js" }, false, "contents"),
+      ...makeCall("err_bash", "bash", { command: "npm test" }, true, "failed"),
+      ...makeCall("ok_bash", "bash", { command: "npm test" }, false, "passed"),
+      ...makeCall("other_read", "read", { path: "src/other.js" }, false, "other"),
+    ];
 
-  const drop = supersededIds(msgs);
-  assert.deepEqual([...drop], ["r1"]);
-  assert.ok(!drop.has("e1"));
-  assert.ok(!drop.has("w1"));
+    const retries = errorRetryIds(msgs);
+    assert.ok(retries.has("err_read"));
+    assert.ok(retries.has("err_bash"));
+    assert.ok(!retries.has("ok_read"));
 
-  const pruned = dropPairs(msgs, drop);
-  const remaining = pairs(pruned).map((p) => p.id);
-  assert.deepEqual(remaining, ["e1", "w1", "r2"]);
-});
-
-test("prune: errorRetryIds and uncitedIds", () => {
-  const msgs: Msg[] = [
-    ...makeCall("err_read", "read", { path: "src/typo.js" }, true, "ENOENT"),
-    ...makeCall("ok_read", "read", { path: "src/typo.js" }, false, "contents"),
-    ...makeCall("err_bash", "bash", { command: "npm test" }, true, "failed"),
-    ...makeCall("ok_bash", "bash", { command: "npm test" }, false, "passed"),
-    ...makeCall("other_read", "read", { path: "src/other.js" }, false, "other"),
-  ];
-
-  const retries = errorRetryIds(msgs);
-  assert.ok(retries.has("err_read"));
-  assert.ok(retries.has("err_bash"));
-  assert.ok(!retries.has("ok_read"));
-
-  const uncited = uncitedIds(msgs, ["src/typo.js"]);
-  assert.ok(uncited.has("other_read"));
-  assert.ok(!uncited.has("ok_read"));
+    const uncited = uncitedIds(msgs, ["src/typo.js"]);
+    assert.ok(uncited.has("other_read"));
+    assert.ok(!uncited.has("ok_read"));
+  }
 });
 
 test("prune: refreshReads updates stale toolResult content from live disk", async () => {
-  const tmp = mkTmp("retcon-refresh-");
-  try {
-    cpSync(FIXTURE, tmp, { recursive: true });
+  await withTempDir("retcon-refresh-", async (tmp) => {
+    mkdirSync(join(tmp, "src"), { recursive: true });
+    writeFileSync(join(tmp, "src", "cache.js"), "REAL_CACHE_LINE\nsecond line\n");
     const msgs: Msg[] = makeCall("r1", "read", { path: "src/cache.js" }, false, "STALE_CONTENT");
     const { messages, changed } = await refreshReads(tmp, msgs);
     assert.deepEqual(changed, ["src/cache.js"]);
     const resultMsg = messages.find((m) => m.role === "toolResult");
-    const realContent = readFileSync(join(tmp, "src/cache.js"), "utf8");
-    assert.ok(resultMsg!.content[0].text.includes(realContent.trim().split("\n")[0]));
-  } finally {
-    rmSync(tmp, { recursive: true, force: true });
-  }
+    assert.ok(resultMsg!.content[0].text.includes("REAL_CACHE_LINE"));
+  });
 });
 
 test("compile: compileCheckpoint produces valid forked Pi session with v2 fields", async () => {
@@ -155,78 +133,24 @@ test("compile: compileCheckpoint produces valid forked Pi session with v2 fields
   }
 });
 
-test("compile: thinking === 'off' omits all thinking blocks", async () => {
-  const outDir = mkTmp("retcon-off-");
+test("cli: prune --refresh via BIN updates a compiled session", async () => {
+  const srcDir = mkTmp("retcon-cli-src-");
+  const out3 = mkTmp("retcon-cli-prune-");
   try {
-    const res = await compileCheckpoint({
+    const compiled = await compileCheckpoint({
       cwd: FIXTURE,
-      outDir,
+      outDir: srcDir,
       checkpoint: {
         schema_version: 2,
-        task: { goal: "Fix promo cache mutation" },
-        recommended_thinking: "off",
-        files: ["src/discounts.js"],
-        orient_think: "Should be omitted",
-        closing_anchor: {
-          think: "Should also be omitted",
-          say: "Ready.",
-        },
+        task: { goal: "Stdin goal" },
+        recommended_thinking: "low",
+        files: ["src/cache.js"],
+        closing_anchor: { say: "Context loaded." },
       },
     });
-
-    assert.equal(res.thinking, "off");
-    const msgs = loadPiMessages(res.fork);
-    const thinkingBlocks = msgs
-      .filter((m) => m.role === "assistant")
-      .flatMap((m) => m.content.filter((c: Msg) => c.type === "thinking"));
-    assert.equal(thinkingBlocks.length, 0);
-  } finally {
-    rmSync(outDir, { recursive: true, force: true });
-  }
-});
-
-test("cli: compile via flags, compile via stdin, and prune --refresh", () => {
-  const out1 = mkTmp("retcon-cli-1-");
-  const out2 = mkTmp("retcon-cli-2-");
-  const out3 = mkTmp("retcon-cli-3-");
-  try {
-    const flagJson = execFileSync(
-      BIN,
-      [
-        "compile",
-        "--cwd",
-        FIXTURE,
-        "--goal",
-        "Fix promo cache mutation",
-        "--files",
-        "src/discounts.js,src/cache.js",
-        "--out-dir",
-        out1,
-        "--json",
-      ],
-      { encoding: "utf8" },
-    );
-    const parsed1 = JSON.parse(flagJson);
-    assert.ok(existsSync(parsed1.fork));
-
-    const checkpoint: CuratedCheckpoint = {
-      schema_version: 2,
-      task: { goal: "Stdin goal" },
-      recommended_thinking: "low",
-      files: ["src/cache.js"],
-      closing_anchor: { say: "Context loaded." },
-    };
-    const stdinJson = execFileSync(BIN, ["compile", "--cwd", FIXTURE, "--out-dir", out2, "--json"], {
-      input: JSON.stringify(checkpoint),
-      encoding: "utf8",
-    });
-    const parsed2 = JSON.parse(stdinJson);
-    assert.ok(existsSync(parsed2.fork));
-
-    // Prune with --refresh on the compiled session
     const pruneJson = execFileSync(
       BIN,
-      ["prune", parsed1.fork, "--cwd", FIXTURE, "--out-dir", out3, "--refresh", "--json"],
+      ["prune", compiled.fork, "--cwd", FIXTURE, "--out-dir", out3, "--refresh", "--json"],
       { encoding: "utf8" },
     );
     const parsedPrune = JSON.parse(pruneJson);
@@ -234,8 +158,7 @@ test("cli: compile via flags, compile via stdin, and prune --refresh", () => {
     assert.equal(typeof parsedPrune.tokensBefore, "number");
     assert.equal(typeof parsedPrune.tokensAfter, "number");
   } finally {
-    rmSync(out1, { recursive: true, force: true });
-    rmSync(out2, { recursive: true, force: true });
+    rmSync(srcDir, { recursive: true, force: true });
     rmSync(out3, { recursive: true, force: true });
   }
 });
@@ -267,35 +190,31 @@ const CONTRACT_FIELDS: CuratedCheckpoint = {
   },
 };
 
-test("compile: contract-only fields leave the plain Turn 1 byte-identical", async () => {
+test("compile: plain vs contract prompt styles — Turn1 identity, section order, shared payload hash", async () => {
   const plainDir = mkTmp("retcon-plain-");
   const richDir = mkTmp("retcon-rich-");
+  const contractDir = mkTmp("retcon-contract-");
   try {
     const plain = await compileCheckpoint({ cwd: FIXTURE, outDir: plainDir, checkpoint: PLAIN_BASE });
     const rich = await compileCheckpoint({ cwd: FIXTURE, outDir: richDir, checkpoint: CONTRACT_FIELDS });
+    const contract = await compileCheckpoint({
+      cwd: FIXTURE,
+      outDir: contractDir,
+      checkpoint: { ...CONTRACT_FIELDS, options: { prompt_style: "contract" } },
+    });
+
+    // Contract-only fields leave the plain Turn 1 byte-identical.
     assert.equal(plain.promptStyle, "plain");
     assert.equal(rich.promptStyle, "plain");
     assert.equal(firstUserText(rich.fork), firstUserText(plain.fork));
     assert.equal(rich.turn1Sha256, plain.turn1Sha256);
     assert.equal(rich.turn1Chars, plain.turn1Chars);
     assert.doesNotMatch(firstUserText(rich.fork), /Verification State|Continuation|Write scope/);
-  } finally {
-    rmSync(plainDir, { recursive: true, force: true });
-    rmSync(richDir, { recursive: true, force: true });
-  }
-});
 
-test("compile: prompt_style 'contract' renders the sections in roadmap order", async () => {
-  const outDir = mkTmp("retcon-contract-");
-  try {
-    const res = await compileCheckpoint({
-      cwd: FIXTURE,
-      outDir,
-      checkpoint: { ...CONTRACT_FIELDS, options: { prompt_style: "contract" } },
-    });
-    assert.equal(res.promptStyle, "contract");
-    const text = firstUserText(res.fork);
-    const order = [
+    // prompt_style 'contract' renders the sections in roadmap order.
+    assert.equal(contract.promptStyle, "contract");
+    const text = firstUserText(contract.fork);
+    const contractOrder = [
       "# Execution Contract",
       "## Objective",
       "## Constraints",
@@ -303,32 +222,20 @@ test("compile: prompt_style 'contract' renders the sections in roadmap order", a
       "## Verification State",
       "## Continuation",
     ].map((h) => text.indexOf(h));
-    assert.ok(order.every((i) => i >= 0), text);
-    assert.deepEqual([...order].sort((a, b) => a - b), order);
+    assert.ok(contractOrder.every((i) => i >= 0), text);
+    assert.deepEqual([...contractOrder].sort((a, b) => a - b), contractOrder);
     assert.match(text, /^- \[verified\] The suite ran once at HEAD before any edit\.$/m);
     assert.match(text, /^- \[unverified\] Cached promos are shared between invoices\.$/m);
     assert.match(text, /Write scope: restrict edits to src\/, test\/\./);
     assert.match(text, /- Next: Read src\/discounts\.js/);
-  } finally {
-    rmSync(outDir, { recursive: true, force: true });
-  }
-});
 
-test("compile: contract and plain share one payload hash but differ in Turn 1", async () => {
-  const plainDir = mkTmp("retcon-hash-plain-");
-  const contractDir = mkTmp("retcon-hash-contract-");
-  try {
-    const plain = await compileCheckpoint({ cwd: FIXTURE, outDir: plainDir, checkpoint: PLAIN_BASE });
-    const contract = await compileCheckpoint({
-      cwd: FIXTURE,
-      outDir: contractDir,
-      checkpoint: { ...CONTRACT_FIELDS, options: { prompt_style: "contract" } },
-    });
+    // Contract and plain share one payload hash but differ in Turn 1.
     assert.equal(contract.payloadSha256, plain.payloadSha256);
     assert.notEqual(contract.turn1Sha256, plain.turn1Sha256);
     assert.equal(contract.turn1Sha256, createHash("sha256").update(firstUserText(contract.fork)).digest("hex"));
   } finally {
     rmSync(plainDir, { recursive: true, force: true });
+    rmSync(richDir, { recursive: true, force: true });
     rmSync(contractDir, { recursive: true, force: true });
   }
 });
@@ -342,40 +249,3 @@ test("compile: rendered contract and prose expose no harness seams", () => {
   }
   assert.doesNotMatch(renderTurn1({ ...CONTRACT_FIELDS, options: { prompt_style: "prose" } }), /[#[]/);
 });
-
-test("cli: --prompt-style selects the renderer and rejects unknown values", () => {
-  const outDir = mkTmp("retcon-style-");
-  try {
-    const json = execFileSync(
-      BIN,
-      [
-        "compile",
-        "--cwd",
-        FIXTURE,
-        "--goal",
-        "Fix promo cache mutation",
-        "--files",
-        "src/cache.js",
-        "--out-dir",
-        outDir,
-        "--prompt-style",
-        "contract",
-        "--json",
-      ],
-      { encoding: "utf8" },
-    );
-    assert.equal(JSON.parse(json).promptStyle, "contract");
-    assert.throws(
-      () =>
-        execFileSync(
-          BIN,
-          ["compile", "--cwd", FIXTURE, "--goal", "x", "--out-dir", outDir, "--prompt-style", "bogus", "--json"],
-          { encoding: "utf8", stdio: "pipe" },
-        ),
-      /Unknown --prompt-style bogus/,
-    );
-  } finally {
-    rmSync(outDir, { recursive: true, force: true });
-  }
-});
-

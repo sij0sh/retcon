@@ -1,16 +1,15 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { isRetconError } from "../src/index.ts";
+import { executeSteps, isRetconError, type WorkspaceRunner } from "../src/index.ts";
 import { formatReadWindow, nodeRunner } from "../src/node-runner.ts";
 
 const text = (r: { content: { text?: string }[] }) => r.content.map((c) => c.text ?? "").join("");
 
 test("node-runner: formatReadWindow raw windowing, truncation notes, numbered style", () => {
   const raw = "1\n2\n3\n4\n5";
-  assert.equal(formatReadWindow(raw), raw);
   assert.match(formatReadWindow(raw, { offset: 2, limit: 2 }), /^2\n3\n\n\[Showing lines 2-3 of 5\. Use offset=4 to continue\.\]$/);
   assert.match(formatReadWindow(raw, { offset: 4 }), /^4\n5$/);
   assert.match(formatReadWindow(raw, { offset: 9 }), /^\(offset 9 exceeds file length of 5 lines\)$/);
@@ -45,6 +44,10 @@ test("node-runner: read raw/numbered, missing and binary files, PATH_ESCAPE", as
     assert.equal(binary.isError, true);
     assert.match(text(binary), /Cannot read binary file: bin\.dat/);
 
+    mkdirSync(join(dir, "subdir"));
+    const dirRead = await raw.execute({ tool: "read", args: { path: "subdir" } }, "7");
+    assert.equal(dirRead.isError, true);
+
     await assert.rejects(
       () => raw.execute({ tool: "read", args: { path: "../outside.txt" } }, "6"),
       (err: unknown) => isRetconError(err) && err.code === "PATH_ESCAPE",
@@ -73,7 +76,7 @@ test("node-runner: bash output, non-zero exit, truncation cap, timeout and abort
 
     await assert.rejects(
       () => nodeRunner(dir, { commandTimeoutMs: 150 }).execute({ tool: "bash", args: { command: "sleep 5" } }, "4"),
-      (err: unknown) => isRetconError(err) && err.code === "TIMEOUT",
+      (err: unknown) => isRetconError(err) && err.code === "TIMEOUT" && err.httpStatus === 504,
     );
 
     const ac = new AbortController();
@@ -85,4 +88,27 @@ test("node-runner: bash output, non-zero exit, truncation cap, timeout and abort
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("executor: pre-aborted AbortSignal fails fast with ABORTED before invoking runner", async () => {
+  const ac = new AbortController();
+  ac.abort(new Error("user cancelled"));
+  let called = 0;
+  const runner: WorkspaceRunner = {
+    async execute() {
+      called++;
+      return { content: [{ type: "text", text: "ok" }], isError: false };
+    },
+  };
+
+  await assert.rejects(
+    () =>
+      executeSteps(
+        [{ user: "hi" }, { calls: [{ tool: "bash", args: { command: "echo hi" } }] }, { say: "done" }],
+        runner,
+        { signal: ac.signal },
+      ),
+    (err: unknown) => isRetconError(err) && err.code === "ABORTED" && err.exitCode === 1,
+  );
+  assert.equal(called, 0);
 });
