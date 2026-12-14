@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
@@ -102,6 +102,68 @@ test("CLI validate, compile --dry-run, compile --from-context -, and inspect --s
     assert.ok(report.messageCount > 0);
   } finally {
     rmSync(outDir, { recursive: true, force: true });
+  }
+});
+
+test("CLI compile --dry-run parity with compileSession: target promotion, omitted manifest, env budgets, prefix thinking", () => {
+  const dir = mkdtempSync(join(tmpdir(), "retcon-dryrun-"));
+  try {
+    mkdirSync(join(dir, "src"), { recursive: true });
+    writeFileSync(join(dir, "src", "t0.ts"), Array.from({ length: 60 }, (_, i) => `export const x${i} = ${i};`).join("\n") + "\n");
+    writeFileSync(join(dir, "src", "big.ts"), "x\n".repeat(9000));
+    const cpFile = join(dir, "cp.json");
+    writeFileSync(cpFile, JSON.stringify({
+      schema_version: 2,
+      task: { goal: "Fix t0", targets: ["src/t0.ts"] },
+      recommended_thinking: "low",
+      files: [{ path: "src/t0.ts", offset: 8, limit: 10 }, "src/missing.ts", "src/big.ts"],
+      baseline_cmd: "true",
+      closing_anchor: { say: "Context loaded. Next: implement." },
+    }));
+    const baseEnv = {
+      RETCON_CONFIG: join(dir, "absent.json"),
+      RETCON_MAX_READ_BYTES: "48000",
+      RETCON_MAX_SINGLE_FILE_BYTES: "16000",
+    };
+    const expectedSelected = [{ path: "src/t0.ts" }, { path: "src/big.ts", offset: 1, limit: 100 }];
+
+    const dryRun = (extra: string[] = [], env: NodeJS.ProcessEnv = baseEnv) =>
+      runCli(["compile", "--cwd", dir, "--checkpoint", cpFile, "--dry-run", ...extra], undefined, env);
+
+    const dry = dryRun();
+    assert.equal(dry.status, 0, dry.stderr);
+    const dryJson = JSON.parse(dry.stdout);
+    assert.deepEqual(dryJson.selected, expectedSelected);
+    assert.deepEqual(dryJson.omitted, ["src/missing.ts"]);
+    assert.deepEqual(dryJson.downgraded, ["src/big.ts"]);
+    const readCalls = dryJson.steps.flatMap((s: any) => (s.calls ?? []).filter((c: any) => c.tool === "read").map((c: any) => c.args));
+    assert.deepEqual(readCalls, expectedSelected);
+    const closing = dryJson.steps.find((s: any) => s.say)?.say as string;
+    assert.match(closing, /Already read in full above.*src\/t0\.ts/);
+    assert.match(closing, /Not loaded above \(read if needed\): src\/missing\.ts/);
+    const baselineStep = dryJson.steps.find((s: any) => s.calls?.[0]?.args?.command === "true");
+    assert.ok(baselineStep && "think" in baselineStep, "baseline step carries think when prefix thinking is on");
+
+    // Parity: real compile metadata matches the dry-run plan exactly.
+    const real = runCli(["compile", "--cwd", dir, "--checkpoint", cpFile, "--harness", "messages", "--json"], undefined, baseEnv);
+    assert.equal(real.status, 0, real.stderr);
+    const meta = JSON.parse(real.stdout);
+    assert.deepEqual(meta.fileSlices, dryJson.selected);
+    assert.deepEqual(meta.omitted, dryJson.omitted);
+    assert.deepEqual(meta.downgraded, dryJson.downgraded);
+
+    // Env budgets must not change dry-run selection (real compile ignores them for --checkpoint input).
+    const envDry = dryRun([], { ...baseEnv, RETCON_MAX_SINGLE_FILE_BYTES: "100" });
+    assert.equal(envDry.status, 0, envDry.stderr);
+    assert.deepEqual(JSON.parse(envDry.stdout).selected, expectedSelected);
+
+    // --prefix-thinking off: no step carries think (including baseline).
+    const offDry = dryRun(["--prefix-thinking", "off"]);
+    assert.equal(offDry.status, 0, offDry.stderr);
+    const offJson = JSON.parse(offDry.stdout);
+    assert.ok(offJson.steps.every((s: any) => !("think" in s)), "no think blocks with --prefix-thinking off");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });
 

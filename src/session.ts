@@ -19,7 +19,9 @@ import {
   validateCheckpoint,
   type CuratedCheckpoint,
   type FileSlice,
+  type FileSpec,
   type PromptStyle,
+  type SelectFilesResult,
   type ThinkingLevel,
 } from "./manifest.ts";
 import { runHook, type PluginContext, type RetconPlugin } from "./plugins.ts";
@@ -144,14 +146,37 @@ export function continuePromptFor(o: {
 
 const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
 
+/** File planning shared by `compileSession` and the CLI `--dry-run` preview, so the two cannot drift. */
+export function planCompileFiles(
+  cwd: string,
+  cp: Pick<CuratedCheckpoint, "files" | "options" | "task">,
+  planned?: FileSpec[],
+): SelectFilesResult {
+  return selectFiles(
+    cwd,
+    planned ?? cp.files,
+    cp.options?.maxReadBytes ?? DEFAULT_MAX_READ_BYTES,
+    cp.options?.maxSingleFileBytes ?? DEFAULT_MAX_SINGLE_FILE_BYTES,
+    { wholeTargets: cp.task.targets },
+  );
+}
+
+/** Thinking resolution shared by `compileSession` and the CLI `--dry-run` preview (prefix defaults to live). */
+export function resolvePrefixThinking(
+  target: { thinking?: ThinkingLevel; prefixThinking?: ThinkingLevel },
+  recommended?: ThinkingLevel,
+): { thinking: ThinkingLevel; prefixThinking: ThinkingLevel } {
+  const thinking = target.thinking ?? recommended ?? DEFAULT_THINKING;
+  return { thinking, prefixThinking: target.prefixThinking ?? thinking };
+}
+
 export async function compileSession(req: CompileRequest): Promise<CompileResult> {
   const t = req.target ?? {};
   const provider = t.provider ?? DEFAULT_PROVIDER;
   const model = t.model ?? DEFAULT_MODEL;
   const format = req.format ?? "file";
   let cp = validateCheckpoint(req.checkpoint);
-  const thinking = t.thinking ?? cp.recommended_thinking ?? DEFAULT_THINKING;
-  const prefixThinking = t.prefixThinking ?? thinking;
+  const { thinking, prefixThinking } = resolvePrefixThinking(t, cp.recommended_thinking);
   const prefixProvider = t.prefixProvider ?? provider;
   const prefixModel = t.prefixModel ?? model;
 
@@ -232,13 +257,7 @@ export async function compileSession(req: CompileRequest): Promise<CompileResult
   }
 
   // 1. Plan
-  const { selected, omitted, rejected, downgraded, bytes } = selectFiles(
-    req.cwd,
-    planned,
-    cp.options?.maxReadBytes ?? DEFAULT_MAX_READ_BYTES,
-    cp.options?.maxSingleFileBytes ?? DEFAULT_MAX_SINGLE_FILE_BYTES,
-    { wholeTargets: cp.task.targets },
-  );
+  const { selected, omitted, rejected, downgraded, bytes } = planCompileFiles(req.cwd, cp, planned);
   if (rejected.length > 0) {
     warnings.push(`blocked path(s) escaping cwd: ${rejected.join(", ")}`);
   }

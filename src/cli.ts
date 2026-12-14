@@ -21,13 +21,12 @@ import { compileSteps, gitState } from "./ir.ts";
 import {
   type CuratedCheckpoint,
   type PromptStyle,
-  selectFiles,
   type ThinkingLevel,
   validateCheckpoint,
 } from "./manifest.ts";
 import { loadPiMessages } from "./pi-loader.ts";
 import { createRetconServer } from "./serve.ts";
-import { compileSession } from "./session.ts";
+import { compileSession, planCompileFiles, resolvePrefixThinking } from "./session.ts";
 import { tailRounds } from "./splice.ts";
 
 const PKG = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string };
@@ -176,17 +175,19 @@ async function main() {
     const commandTimeoutMs = posInt(v.timeout as string | undefined, "timeout") ?? cfg.commandTimeoutMs;
 
     if (v["dry-run"]) {
-      const sel = selectFiles(
-        cwd,
-        checkpoint.files,
-        checkpoint.options?.maxReadBytes ?? cfg.maxReadBytes,
-        checkpoint.options?.maxSingleFileBytes ?? cfg.maxSingleFileBytes,
-      );
+      const sel = planCompileFiles(cwd, checkpoint);
       const repo = gitState(cwd);
-      const thinking = (v.thinking as ThinkingLevel | undefined) ?? checkpoint.recommended_thinking ?? cfg.thinking;
-      const steps = compileSteps({ ...checkpoint, files: sel.selected }, repo, thinking, {
+      const { prefixThinking } = resolvePrefixThinking(
+        {
+          thinking: v.thinking as ThinkingLevel | undefined,
+          prefixThinking: v["prefix-thinking"] as ThinkingLevel | undefined,
+        },
+        checkpoint.recommended_thinking,
+      );
+      const steps = compileSteps({ ...checkpoint, files: sel.selected }, repo, prefixThinking, {
         includeGitDiff: Boolean(v["include-git-diff"]),
         downgraded: sel.downgraded,
+        omitted: sel.omitted,
       });
       console.log(
         JSON.stringify({ dryRun: true, cwd, gitRepo: repo.repo, ...sel, stepCount: steps.length, steps }, null, 2),

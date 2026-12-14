@@ -2,6 +2,10 @@
 
 All notable changes to `@retcon/core` are documented in this file.
 
+## 0.1.36
+
+- Fix `compile --dry-run` divergence from real `compile`: dry-run now shares file planning with `compileSession` via `planCompileFiles` (sliced primary `task.targets` ≤ cap are promoted to whole reads, as in real compile) and thinking resolution via `resolvePrefixThinking` (`--prefix-thinking` is now honoured in dry-run instead of the live `--thinking` level being passed as the prefix level), and passes `omitted` to `compileSteps` so the closing manifest includes the `Not loaded above (read if needed): …` line. For `--checkpoint`/stdin input, `RETCON_MAX_READ_BYTES`/`RETCON_MAX_SINGLE_FILE_BYTES`/config-file budgets and `RETCON_THINKING` no longer affect `--dry-run`, matching real compile (which never honoured them on that path); `--budget`/`--max-single-file-bytes` flags and `--goal`/`--from-context` behaviour (where config values are baked into the checkpoint) are unchanged. Also sync the stale `package-lock.json` root version.
+
 ## 0.1.35
 
 - Universal launch contract: every emitter returns `LaunchSpec { cmd, args, cwd, shell }` plus `sessionId`/`registered` on `EmitResult`/`CompileResult`/`HistoricCompileResult`; `SessionEmitter.emit` may return a promise. CLI gains `--register` (write into the harness's canonical session store: Pi sessions dir / `~/.claude/projects/<slug>/`) and `--print-cmd` (print `launch.shell` for clean `exec $(retcon compile --print-cmd ...)` handoff; `INVALID_HARNESS` for `messages`). `retcon start` is generalized to spawn `result.launch` for any launchable harness instead of hardcoding `pi --session`. `retcon serve` forwards `register` (body or `x-retcon-register` header) and returns `sessionId`/`registered`/`launch`.
