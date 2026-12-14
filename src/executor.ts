@@ -1,28 +1,27 @@
 // Stage 2 — Executor: runs each planned tool call for real in `cwd`. No globals (env/cwd) touched,
-// so concurrent compiles in different workspaces cannot interfere.
-import { createCodingTools, createReadTool } from "@earendil-works/pi-coding-agent";
+// so concurrent compiles in different workspaces cannot interfere. The Pi SDK is loaded lazily on
+// first use (type-only import below), so importing this module never requires the peer dependency;
+// the pure-Node runner lives in node-runner.ts and is re-exported here for back-compat.
+import type * as PiCodingAgent from "@earendil-works/pi-coding-agent";
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { relative, sep } from "node:path";
 import { RetconError } from "./errors.ts";
 import type { Call, Step, TurnPlan } from "./ir.ts";
 import { repoPath, resolveContainedPath } from "./manifest.ts";
-import type { Msg } from "./prune.ts";
+import {
+  buildCallSignal,
+  formatReadWindow,
+  throwIfAborted,
+  type ToolOutcome,
+  type WorkspaceRunner,
+} from "./node-runner.ts";
 
+export { formatReadWindow, nodeRunner, type NodeRunnerOptions, type ToolOutcome, type WorkspaceRunner } from "./node-runner.ts";
 export { repoPath };
 
 export const DEFAULT_COMMAND_TIMEOUT_MS = 60_000;
 export const DEFAULT_GIT_TIMEOUT_MS = 30_000;
-
-export interface ToolOutcome {
-  content: Msg[];
-  details?: unknown;
-  isError: boolean;
-}
-
-export interface WorkspaceRunner {
-  execute(call: Call, id: string, signal?: AbortSignal): Promise<ToolOutcome>;
-}
 
 export interface PiRunnerOptions {
   /** Per-tool-call timeout in ms (default 60_000). A bash call's `args.timeout` (seconds) caps below this. */
@@ -45,6 +44,36 @@ export type ExecutedTurn =
   | { user: string }
   | { think?: string; say?: string; calls: ExecutedCall[] };
 
+// --------------------------------------------------------------- lazy Pi SDK
+
+let piSdkPromise: Promise<typeof PiCodingAgent> | undefined;
+
+async function loadPiSdk(): Promise<typeof PiCodingAgent> {
+  if (!piSdkPromise) {
+    piSdkPromise = import("@earendil-works/pi-coding-agent").catch((err) => {
+      piSdkPromise = undefined;
+      throw new RetconError(
+        "EXECUTION_FAILED",
+        `@earendil-works/pi-coding-agent is required for piRunner (install it or use nodeRunner): ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+        { cause: err },
+      );
+    });
+  }
+  return piSdkPromise;
+}
+
+async function tryLoadPiSdk(): Promise<typeof PiCodingAgent | null> {
+  try {
+    return await loadPiSdk();
+  } catch {
+    return null;
+  }
+}
+
+// ------------------------------------------------------------------- helpers
+
 /**
  * Tool-call id safe on every api (29 chars, `[a-zA-Z0-9_]`): within Chat Completions'
  * length limit and Anthropic's id charset, and replayable on Responses (Pi drops the
@@ -54,36 +83,32 @@ export function defaultCallId(): string {
   return `call_${randomBytes(12).toString("hex")}`;
 }
 
-function throwIfAborted(
-  caller?: AbortSignal,
-  combined?: AbortSignal,
-  label = "operation",
-  timeoutMs?: number,
-): void {
-  if (caller?.aborted) {
-    throw new RetconError("ABORTED", `${label} aborted`, { cause: caller.reason });
-  }
-  if (combined?.aborted) {
-    throw new RetconError("TIMEOUT", `${label} timed out after ${timeoutMs}ms`, { cause: combined.reason });
-  }
-}
+const SHA = /^[0-9a-f]{7,40}$/i;
 
-function buildCallSignal(caller: AbortSignal | undefined, timeoutMs: number): AbortSignal {
-  const timer = AbortSignal.timeout(timeoutMs);
-  return caller ? AbortSignal.any([caller, timer]) : timer;
-}
+// ------------------------------------------------------------------- runners
 
-/** Pi's built-in coding tools bound to `cwd`. */
+/** Pi's built-in coding tools bound to `cwd` (SDK loaded lazily on first execute). */
 export function piRunner(cwd: string, opts: PiRunnerOptions = {}): WorkspaceRunner {
   const defaultTimeoutMs = opts.commandTimeoutMs ?? DEFAULT_COMMAND_TIMEOUT_MS;
-  const tools = Object.fromEntries(createCodingTools(cwd).map((t) => [t.name, t]));
+  let toolsPromise: Promise<Record<string, any>> | undefined;
+
+  const getTools = () => {
+    if (!toolsPromise) {
+      toolsPromise = loadPiSdk().then(({ createCodingTools }) =>
+        Object.fromEntries(createCodingTools(cwd).map((t) => [t.name, t])),
+      );
+    }
+    return toolsPromise;
+  };
+
   return {
     async execute(call, id, callerSignal) {
       throwIfAborted(callerSignal, undefined, `tool ${call.tool}`);
       if (call.tool === "read") {
         resolveContainedPath(cwd, call.args.path);
       }
-      const tool = tools[call.tool] as any;
+      const tools = await getTools();
+      const tool = tools[call.tool];
       if (!tool) throw new RetconError("EXECUTION_FAILED", `no tool ${call.tool}`);
 
       const requestedMs =
@@ -103,8 +128,6 @@ export function piRunner(cwd: string, opts: PiRunnerOptions = {}): WorkspaceRunn
     },
   };
 }
-
-const SHA = /^[0-9a-f]{7,40}$/i;
 
 export interface GitSnapshotOptions {
   cwd: string;
@@ -138,33 +161,55 @@ export function historicText(o: GitSnapshotOptions, path: string): string | unde
 /**
  * Frozen read-only runner: `read` from snapshots then `git show <sha>:<path>`; `bash` only
  * `git log|show ... <sha>` anchored to the pinned commit (no shell). Never touches the live worktree.
+ * Uses Pi's read tool when the SDK is installed; falls back to the shared line-window formatter.
  */
 export function gitSnapshotRunner(o: GitSnapshotOptions): WorkspaceRunner {
   const timeout = o.commandTimeoutMs ?? DEFAULT_GIT_TIMEOUT_MS;
   const fail = (text: string): ToolOutcome => ({ content: [{ type: "text", text }], isError: true });
   const at = (abs: string) => {
     const text = historicText(o, relative(o.cwd, abs).split(sep).join("/"));
-    if (text === undefined) throw new Error(`File not found at ${o.sha?.slice(0, 12) ?? "snapshot"}: ${relative(o.cwd, abs)}`);
+    if (text === undefined) {
+      throw new Error(`File not found at ${o.sha?.slice(0, 12) ?? "snapshot"}: ${relative(o.cwd, abs)}`);
+    }
     return text;
   };
-  // Pi's own read tool (exact windowing/truncation text), backed by the frozen tree.
-  const read = createReadTool(o.cwd, {
-    operations: {
-      access: async (abs) => void at(abs),
-      readFile: async (abs) => Buffer.from(at(abs), "utf8"),
-      detectImageMimeType: async () => null,
-    },
-  }) as any;
+  // Pi's own read tool (exact windowing/truncation text), backed by the frozen tree, loaded lazily.
+  let piReadPromise: Promise<any> | undefined;
+  const getPiRead = () => {
+    if (!piReadPromise) {
+      piReadPromise = tryLoadPiSdk().then((sdk) =>
+        sdk
+          ? sdk.createReadTool(o.cwd, {
+              operations: {
+                access: async (abs: string) => void at(abs),
+                readFile: async (abs: string) => Buffer.from(at(abs), "utf8"),
+                detectImageMimeType: async () => null,
+              },
+            })
+          : null,
+      );
+    }
+    return piReadPromise;
+  };
   return {
     async execute(call, id, callerSignal) {
       throwIfAborted(callerSignal, undefined, `historic tool ${call.tool}`);
       if (call.tool === "read") {
         const callSignal = buildCallSignal(callerSignal, timeout);
         try {
-          repoPath(call.args.path);
-          const r = await read.execute(id, call.args, callSignal, () => {});
-          throwIfAborted(callerSignal, callSignal, "historic read", timeout);
-          return { content: r.content, details: r.details, isError: false };
+          const rel = repoPath(call.args.path);
+          const piRead = await getPiRead();
+          if (piRead) {
+            const r = await piRead.execute(id, call.args, callSignal, () => {});
+            throwIfAborted(callerSignal, callSignal, "historic read", timeout);
+            return { content: r.content, details: r.details, isError: false };
+          }
+          const raw = historicText(o, rel);
+          if (raw === undefined) {
+            return fail(`File not found at ${o.sha?.slice(0, 12) ?? "snapshot"}: ${rel}`);
+          }
+          const text = formatReadWindow(raw, { offset: call.args.offset, limit: call.args.limit });
+          return { content: [{ type: "text", text }], isError: false };
         } catch (e) {
           if (e instanceof RetconError && (e.code === "ABORTED" || e.code === "TIMEOUT")) throw e;
           throwIfAborted(callerSignal, callSignal, "historic read", timeout);
@@ -230,3 +275,4 @@ export async function executeSteps(
   }
   return out;
 }
+

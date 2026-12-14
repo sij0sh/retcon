@@ -32,16 +32,16 @@ module.exports = {
     {
       name: "leaf-modules-are-self-contained",
       severity: "error",
-      comment: "manifest and historic-contract may only depend on errors.ts; prune may only depend on errors.ts and manifest.ts.",
+      comment: "manifest and historic-contract may only depend on errors.ts.",
       from: { path: "^src/(manifest|historic-contract)\\.ts$" },
       to: { path: "^src/", pathNot: "^src/errors\\.ts$" },
     },
     {
       name: "prune-leaf-dependencies",
       severity: "error",
-      comment: "prune.ts may only depend on errors.ts and manifest.ts.",
+      comment: "prune.ts may only depend on errors.ts, manifest.ts, and the zero-dep pi-loader.ts.",
       from: { path: "^src/prune\\.ts$" },
-      to: { path: "^src/", pathNot: "^src/(errors|manifest)\\.ts$" },
+      to: { path: "^src/", pathNot: "^src/(errors|manifest|pi-loader)\\.ts$" },
     },
     {
       name: "defaults-depends-only-on-manifest",
@@ -54,7 +54,7 @@ module.exports = {
       name: "core-never-imports-entrypoints",
       severity: "error",
       comment: "Core compiler stages must not depend on session/historic/serve/compile/cli/index entrypoints.",
-      from: { path: "^src/(defaults|manifest|historic-contract|prune|ir|executor|plugins|splice|dialects/|emitters/)" },
+      from: { path: "^src/(defaults|manifest|historic-contract|prune|pi-loader|node-runner|ir|executor|plugins|splice|dialects/|emitters/)" },
       to: { path: "^src/(session|historic|serve|compile|cli|index)\\.ts$" },
     },
     {

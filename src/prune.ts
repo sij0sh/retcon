@@ -1,8 +1,10 @@
-import { buildSessionContext, convertToLlm, createCodingTools, migrateSessionEntries, parseSessionEntries } from "@earendil-works/pi-coding-agent";
 import { readFileSync } from "node:fs";
 import { normalize } from "node:path";
 import { RetconError } from "./errors.ts";
 import { resolveContainedPath } from "./manifest.ts";
+
+// Pi session loading lives in pi-loader.ts (zero-dep, sync); re-exported here for back-compat.
+export { loadPiContext, loadPiMessages, piAncestryComplete } from "./pi-loader.ts";
 
 export type Msg = Record<string, any>;
 
@@ -131,7 +133,24 @@ export async function refreshReads(
   }
   if (!refreshable.size) return { messages: msgs, changed: [] };
 
-  const tools = Object.fromEntries(createCodingTools(cwd).map((t) => [t.name, t]));
+  // Pi's read tool when the SDK is installed (exact windowing/truncation text); the SDK is loaded
+  // lazily here so importing prune.ts never pulls `@earendil-works/pi-coding-agent` at module load.
+  let readTool: any;
+  try {
+    const sdk = await import("@earendil-works/pi-coding-agent");
+    readTool = Object.fromEntries(sdk.createCodingTools(cwd).map((t) => [t.name, t])).read;
+  } catch {
+    readTool = undefined;
+  }
+  const readLocal = (p: Pair): string => {
+    const { full } = resolveContainedPath(cwd, p.args.path);
+    const lines = readFileSync(full, "utf8").split("\n");
+    const start = Math.max(0, Math.floor(p.args.offset ?? 1) - 1);
+    const end = p.args.limit === undefined ? lines.length : Math.min(lines.length, start + Math.floor(p.args.limit));
+    const window = lines.slice(start, end).join("\n");
+    const remaining = lines.length - end;
+    return remaining > 0 ? `${window}\n\n[${remaining} more lines in file. Use offset=${end + 1} to continue.]` : window;
+  };
   const changed: string[] = [];
   const out: Msg[] = [];
 
@@ -148,7 +167,9 @@ export async function refreshReads(
     const timer = AbortSignal.timeout(timeoutMs);
     const callSignal = opts.signal ? AbortSignal.any([opts.signal, timer]) : timer;
     try {
-      const r = await (tools.read as any).execute(p.id, p.args, callSignal, () => {});
+      const r = readTool
+        ? await readTool.execute(p.id, p.args, callSignal, () => {})
+        : { content: [{ type: "text", text: readLocal(p) }], details: undefined };
       if (opts.signal?.aborted) {
         throw new RetconError("ABORTED", "refreshReads aborted", { cause: opts.signal.reason });
       }
@@ -173,38 +194,3 @@ export async function refreshReads(
   return { messages: out, changed };
 }
 
-/** Pi session body entries (header dropped), migrated to the current SDK version. */
-function readPiEntries(sessionFile: string): any[] {
-  const entries = parseSessionEntries(readFileSync(sessionFile, "utf8")) as any[];
-  migrateSessionEntries(entries);
-  return entries.filter((e) => e.type !== "session" && e.id);
-}
-
-/** True when `entryId` exists and its parentId chain reaches a root inside this file (no dangling parent, no cycle). */
-export function piAncestryComplete(sessionFile: string, entryId: string): boolean {
-  const byId = new Map(readPiEntries(sessionFile).map((e) => [e.id as string, e]));
-  const seen = new Set<string>();
-  for (let id: string | null | undefined = entryId; id; id = byId.get(id)?.parentId) {
-    if (seen.has(id) || !byId.has(id)) return false;
-    seen.add(id);
-  }
-  return true;
-}
-
-/**
- * Pi's model context at `entryId` (default: the file's last entry, i.e. the active leaf) via the Pi SDK:
- * walks parentId to root (abandoned `/tree` branches excluded); the latest compaction on the path becomes
- * its summary + kept entries. Converted to LLM roles (summaries → user text).
- */
-export function loadPiContext(sessionFile: string, entryId?: string): Msg[] {
-  const body = readPiEntries(sessionFile);
-  // buildSessionContext silently falls back to the file's last entry for an unknown id.
-  if (entryId !== undefined && !body.some((e) => e.id === entryId)) throw new Error(`entry ${entryId} not found in ${sessionFile}`);
-  const { messages } = buildSessionContext(body, entryId);
-  return (convertToLlm(messages as any) as Msg[]).map((m) =>
-    typeof m.timestamp === "number" || m.timestamp === undefined ? m : { ...m, timestamp: Date.parse(String(m.timestamp)) },
-  );
-}
-
-/** Active-branch messages of a Pi JSONL session file (branch- and compaction-safe). */
-export const loadPiMessages = (sessionFile: string): Msg[] => loadPiContext(sessionFile);
