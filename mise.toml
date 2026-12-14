@@ -21,11 +21,8 @@ run = "npm test && npm run test:dist"
 [tasks.secrets]
 run = "gitleaks detect --no-banner --redact"
 
-[tasks.guard]
-run = "npm run guard"
-
-[tasks.convictions]
-run = "python3 scripts/check_convictions.py --root ."
+[tasks.guardrails]
+run = "python3 scripts/guardrails.py --root . --skip-runner --skip-ci"
 
 [tasks.check]
-depends = ["arch", "lint", "test", "secrets", "convictions"]
+depends = ["arch", "lint", "test", "secrets", "guardrails"]

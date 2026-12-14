@@ -2,6 +2,10 @@
 
 All notable changes to `@retcon/core` are documented in this file.
 
+## 0.1.32
+
+- Consolidate repo guardrails into a single generated `scripts/guardrails.py` (LoC budgets, CI/runner/boundary parity, secrets hygiene, `mise run check`, GitHub Actions status), replacing `scripts/check_convictions.py`, `scripts/check_guardrails.py`, `scripts/topology.py`, `.agents/foundation.json`, and `.github/scripts/ci-guard.mjs`; rewire `mise.toml` (`guardrails` task), CI workflows, and `AGENTS.md` accordingly, and bump `actions/checkout` to v6 / `jdx/mise-action` to v5 in `test.yml`.
+
 ## 0.1.31
 
 - Auto-resolve Pi model `api` from `$PI_CODING_AGENT_DIR/{models.json,models-store.json}` (`lookupPiModelApi`, fail-open) with precedence explicit > tail/recording inference > Pi model registry > heuristic; expose `apiSource` on `CompileResult` and `HistoricCompileResult`.

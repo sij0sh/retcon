@@ -1,6 +1,6 @@
 {
   "name": "@retcon/core",
-  "version": "0.1.31",
+  "version": "0.1.32",
   "type": "module",
   "description": "Deterministic synthetic memory compiler for coding agent sessions.",
   "license": "MIT",
@@ -51,7 +51,6 @@
     "lint": "biome check .",
     "typecheck": "tsc -p tsconfig.json",
     "knip": "knip",
-    "guard": "node .github/scripts/ci-guard.mjs",
     "build": "rm -rf dist && tsc -p tsconfig.build.json",
     "test": "node --experimental-strip-types --no-warnings --test test/*.test.ts",
     "test:dist": "npm run build && node dist/cli.js --help > /dev/null",

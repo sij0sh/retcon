@@ -50,7 +50,7 @@ jobs:
           npm run knip
           npm test
           npm run test:dist
-          python3 scripts/check_convictions.py --root .
+          python3 scripts/guardrails.py --root . --skip-runner --skip-ci
 
       - name: Verify tarball contents
         run: npm pack --dry-run
