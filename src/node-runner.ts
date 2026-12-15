@@ -4,7 +4,7 @@
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { RetconError } from "./errors.ts";
-import type { Call } from "./ir.ts";
+import type { LiveCall } from "./ir.ts";
 import { isBinaryFile, resolveContainedPath } from "./manifest.ts";
 import type { Msg } from "./prune.ts";
 
@@ -15,7 +15,7 @@ export interface ToolOutcome {
 }
 
 export interface WorkspaceRunner {
-  execute(call: Call, id: string, signal?: AbortSignal): Promise<ToolOutcome>;
+  execute(call: LiveCall, id: string, signal?: AbortSignal): Promise<ToolOutcome>;
 }
 
 const DEFAULT_COMMAND_TIMEOUT_MS = 60_000;
@@ -208,7 +208,7 @@ export function nodeRunner(cwd: string, opts: NodeRunnerOptions = {}): Workspace
   const maxBashBytes = opts.maxBashBytes ?? DEFAULT_MAX_BASH_BYTES;
 
   return {
-    async execute(call: Call, _id: string, callerSignal?: AbortSignal): Promise<ToolOutcome> {
+    async execute(call: LiveCall, _id: string, callerSignal?: AbortSignal): Promise<ToolOutcome> {
       throwIfAborted(callerSignal, undefined, `tool ${call.tool}`);
 
       if (call.tool === "read") {

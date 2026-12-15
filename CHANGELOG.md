@@ -2,6 +2,10 @@
 
 All notable changes to `@retcon/core` are documented in this file.
 
+## 0.1.39
+
+- Split `Call` into `LiveCall` (`read`/`bash`, executed via `WorkspaceRunner`, whose `execute` now takes `LiveCall` only) and generic `RecordedCall` (any `tool`, arbitrary `args`, pre-recorded `content`/`isError`); both exported from the package index. Recorded calls from plugin `steps` now replay verbatim for any tool (previously only `bash` could carry `recorded`), never touch the workspace runner, and a failing recording (`isError: true`) no longer aborts compilation.
+
 ## 0.1.38
 
 - Test suite Tier 1 consolidation (80/20 audit): 110 → 69 test blocks. Duplicate layers merged with asserts preserved — `prepareTail` table in `splice.test.ts` (absorbing api-signatures signed/omit-api/redacted cases and historic prune mode), api-source loop (explicit/tail/pi-models), `selectFiles` group (monolith/binary/slicing/whole-target/tiny-budget in one repo build), contract + prune + splice helper/usage/budget groups, CLI validation table, primer merged. Pure deletions limited to fully duplicated asserts: `--version` (reads the same `package.json` it compares against), contradictory-dialect `compileSession` reject (unit + serve 400 cover it), ir baseline-think unit (CLI dry-run parity covers it), serve/historic register-launch re-proofs, retcon thinking-off, splice usage integration, timeout slow-bash (504 assert folded into `node-runner.test.ts`). New shared `test/helpers.ts` (`withTempDir`/`withEnv`/`parseJsonl`/`minimalCheckpoint`); `timeout.test.ts` deleted. Coverage 96.22% → 96.05% lines (inspect pi/messages and `--goal` flags cases restored after ablation showed sole in-process coverage). No `src/` changes; `mise run check` green.

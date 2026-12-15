@@ -45,6 +45,8 @@ export {
   type Call,
   type CompileStepsOptions,
   type GitState,
+  type LiveCall,
+  type RecordedCall,
   type Step,
   type TurnPlan,
 } from "./ir.ts";

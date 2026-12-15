@@ -344,3 +344,45 @@ test("ir: compileSteps includeGitDiff adds bounded diff excluding tail-edited pa
   assert.ok(diffCall.args.command!.includes(":(exclude)src/tax.js"));
   assert.ok(diffCall.args.command!.includes("head -c 4096"));
 });
+
+test("plugins: steps hook replays generic RecordedCall (incl. non-bash and isError) without workspace execution", async () => {
+  const executed: string[] = [];
+  const plugin: RetconPlugin = {
+    name: "replay-probe",
+    steps(steps) {
+      const closing = steps.at(-1)!;
+      return [
+        ...steps.slice(0, -1),
+        {
+          calls: [
+            { tool: "grep", args: { pattern: "tax" }, recorded: { content: "src/tax.js:1:export function tax()", isError: false } },
+            { tool: "bash", args: { command: "npm test" }, recorded: { content: "FAIL: 1 failed", isError: true } },
+          ],
+        },
+        closing,
+      ];
+    },
+  };
+  const r = await compileSession({
+    cwd: FIXTURE,
+    checkpoint: CP,
+    format: "jsonl",
+    plugins: [plugin],
+    runner: {
+      async execute(c) {
+        executed.push(`${c.tool}:${c.tool === "bash" ? c.args.command : c.args.path}`);
+        return { content: [{ type: "text", text: "live-ok" }], isError: false };
+      },
+    },
+  });
+  assert.ok(!executed.some((x) => x.startsWith("grep:")), "recorded grep must not hit WorkspaceRunner");
+  assert.ok(!executed.includes("bash:npm test"), "recorded bash must not hit WorkspaceRunner");
+  const lines = r.jsonl!.trim().split("\n").map((l) => JSON.parse(l));
+  const toolResults = lines.filter((l) => l.type === "message" && l.message.role === "toolResult").map((l) => l.message);
+  const grepRes = toolResults.find((m) => m.toolName === "grep");
+  const bashRes = toolResults.findLast((m) => m.toolName === "bash");
+  assert.equal(grepRes?.content[0].text, "src/tax.js:1:export function tax()");
+  assert.equal(grepRes?.isError, false);
+  assert.equal(bashRes?.content[0].text, "FAIL: 1 failed");
+  assert.equal(bashRes?.isError, true);
+});

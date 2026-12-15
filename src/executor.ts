@@ -7,7 +7,7 @@ import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { relative, sep } from "node:path";
 import { RetconError } from "./errors.ts";
-import type { Call, Step, TurnPlan } from "./ir.ts";
+import type { Call, LiveCall, RecordedCall, Step, TurnPlan } from "./ir.ts";
 import { repoPath, resolveContainedPath } from "./manifest.ts";
 import {
   buildCallSignal,
@@ -240,6 +240,10 @@ export function gitSnapshotRunner(o: GitSnapshotOptions): WorkspaceRunner {
   };
 }
 
+function isRecordedCall(call: Call): call is RecordedCall {
+  return "recorded" in call && call.recorded !== undefined;
+}
+
 export async function executeSteps(
   steps: TurnPlan,
   runner: WorkspaceRunner,
@@ -257,17 +261,20 @@ export async function executeSteps(
     }
     const calls: ExecutedCall[] = [];
     const planned = (step.calls ?? []).map((c) => ({ ...c, id: newId() }));
-    for (const { recorded, ...c } of planned as (Call & {
-      id: string;
-      recorded?: { content: string; isError?: boolean };
-    })[]) {
+    for (const c of planned) {
       throwIfAborted(signal, undefined, `tool ${c.tool}`);
-      // Recorded calls (e.g. plugin-injected steps) replay a fixed result and never touch the workspace.
-      const result: ToolOutcome = recorded
-        ? { content: [{ type: "text", text: recorded.content }], isError: Boolean(recorded.isError) }
-        : await runner.execute(c as Call, c.id, signal);
-      if (result.isError && !step.expectError) {
-        throw new RetconError("EXECUTION_FAILED", `compile tool failed (${c.tool}): ${result.content[0]?.text ?? ""}`);
+      let result: ToolOutcome;
+      if (isRecordedCall(c)) {
+        // Recorded pairs (including failing test runs) replay verbatim and never abort compilation.
+        result = { content: [{ type: "text", text: c.recorded.content }], isError: Boolean(c.recorded.isError) };
+      } else {
+        result = await runner.execute(c, c.id, signal);
+        if (result.isError && !step.expectError) {
+          throw new RetconError(
+            "EXECUTION_FAILED",
+            `compile tool failed (${c.tool}): ${result.content[0]?.text ?? ""}`,
+          );
+        }
       }
       calls.push({ id: c.id, tool: c.tool, args: c.args, result });
     }

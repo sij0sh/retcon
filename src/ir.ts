@@ -2,14 +2,18 @@
 import { execFileSync } from "node:child_process";
 import { normalizeFileSpec, type CuratedCheckpoint, type FileSlice, type ThinkingLevel } from "./manifest.ts";
 
-export type Call =
+export type LiveCall =
   | { tool: "read"; args: { path: string; offset?: number; limit?: number } }
-  | {
-      tool: "bash";
-      args: { command: string; timeout?: number };
-      /** Pre-recorded result: the executor returns it instead of running the command (e.g. plugin-injected steps). */
-      recorded?: { content: string; isError?: boolean };
-    };
+  | { tool: "bash"; args: { command: string; timeout?: number } };
+
+/** Pre-recorded tool pair replayed verbatim (e.g. via RetconPlugin.steps); never executed on disk. */
+export type RecordedCall = {
+  tool: string;
+  args: Record<string, unknown>;
+  recorded: { content: string; isError?: boolean };
+};
+
+export type Call = LiveCall | RecordedCall;
 
 /** One planned turn: a user message, or an assistant turn with optional thinking/text/tool calls. */
 export type Step =
