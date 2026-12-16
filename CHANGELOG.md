@@ -2,6 +2,10 @@
 
 All notable changes to `@retcon/core` are documented in this file.
 
+## 0.1.40
+
+- Docs: rewrite README around handoff-to-memory framing with benchmark table, trade-offs, quick start, command/checkpoint reference, and proof images; move architecture diagram SVGs into `docs/assets/architecture/` and add `docs/architecture.md` module tour. No runtime changes.
+
 ## 0.1.39
 
 - Split `Call` into `LiveCall` (`read`/`bash`, executed via `WorkspaceRunner`, whose `execute` now takes `LiveCall` only) and generic `RecordedCall` (any `tool`, arbitrary `args`, pre-recorded `content`/`isError`); both exported from the package index. Recorded calls from plugin `steps` now replay verbatim for any tool (previously only `bash` could carry `recorded`), never touch the workspace runner, and a failing recording (`isError: true`) no longer aborts compilation.

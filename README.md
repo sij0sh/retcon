@@ -1,98 +1,86 @@
-![retcon: synthetic memory for coding agents](docs/assets/readme/hero.svg)
+<picture><img src="docs/assets/readme/hero.svg" alt="retcon" width="100%"></picture>
 
-**retcon** compiles a curated checkpoint (goal, files, verified invariants) into a deterministic synthetic coding-agent session: real tool calls executed in your repo, emitted as a Pi session, a Claude Code transcript (`--harness claude-code`), or plain chat messages. Use it as a CLI (`retcon`) or a Node library (`@retcon/core`).
+**retcon** turns a handoff into memory. It runs the reads and commands a handoff would describe, for real, in your repo, then writes them into a resumable session as the agent's own tool calls. The next agent picks up mid-task instead of auditing your notes.
 
-<p align="center">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/proof-dark.png">
+  <img src="docs/assets/readme/proof.png" alt="Side-by-side transcript excerpts: given a handoff note, the agent makes 10 orientation calls before its first edit; given the same facts as its own tool history, its first call is the fix" width="100%">
+</picture>
 
-[Key terms](#key-terms) - [How it works](#how-it-works) - [The parts](#the-parts) - [What a compile returns](#what-a-compile-returns) - [Quick reference](#quick-reference) - [Design principles](#design-principles) - [Install](#install) - [Getting started](#getting-started)
+*Same task, model and workspace. Left: a handoff note that names the fix. Right: the same facts as tool history.*
 
-</p>
+## Why retcon
 
-## Key terms
+- **Agents audit prose and trust their own observations.** A handoff arrives as a `user` message, so the agent treats it as claims and re-runs `ls`, `git status` and every named read. The same bytes as `assistant` tool calls with `toolResult`s read as work already done. In the bench, forked agents spoke in first person ("I broke the legacy test...") and none mentioned a previous session.
+- **Nothing is fabricated.** Each `read` and `bash` runs against the live workspace at compile time, so implanted results match disk. Synthetic assistant text is limited to short status turns.
+- **Orientation becomes prefill.** Local commands take milliseconds; every re-orientation call the agent skips is an LLM round-trip saved.
+- **Harness-native output.** Pi sessions, Claude Code transcripts (`claude --resume`), or Chat Completions JSONL, with per-provider thinking and tool-id shaping.
 
-![Key terms](docs/assets/readme/terms.svg)
+| Scenario | What it probes | Handoff | retcon | Hidden tests (both arms) |
+|---|---|---|---|---|
+| Mid-flight | resume after a failing test | 8.5 | **1.5** | 24/24 |
+| Drift | `main` merged after the handoff | 12.8 | **5.3** | 28/28 |
+| Dead ends | disproven hypotheses in history | 6.5 | **1.3** | 12/12 |
+| Constraints | user rule given mid-session | 7.0 | **1.0** | 8/8 |
 
-## How it works
+*Tool calls before the first edit, mean of 4 trials. Handoff = gold-standard handoff note in the first user message (arm A). retcon = same facts as replayed tool history in a forked session (arm B). DeepSeek v4.1-flash, thinking max, 600-line fixture. Totals A -> B: tool calls -37%, output tokens -25%, wall time -21%, input tokens +8%.*
 
-![Pipeline: validate -> plan -> execute -> shape -> emit](docs/assets/readme/how.svg)
+**Trade-offs**
 
-## The parts
+- **Faster start, not better answers.** Correctness tied everywhere. On four real-repo tasks retcon cut calls before first edit by 20-45%, but long tasks paid about 40% more input tokens for a 42k-token prefix.
+- **Implanted results are trusted like real ones.** Stale or wrong content gets acted on. retcon re-reads at compile time; unverified primer claims are framed as hypotheses.
+- **One model family measured.** Other families are untested.
 
-![Part 1: CLI](docs/assets/readme/part-1.svg)
+## Quick start
 
-![Part 2: Checkpoint contract](docs/assets/readme/part-2.svg)
+**Requires:** Node >= 22.19. The `pi` harness (the default) also needs the optional peer `@earendil-works/pi-coding-agent`; `claude-code` and `messages` need nothing else.
 
-![Part 3: Planner](docs/assets/readme/part-3.svg)
-
-![Part 4: Executor](docs/assets/readme/part-4.svg)
-
-![Part 5: Dialects](docs/assets/readme/part-5.svg)
-
-![Part 6: Emitters](docs/assets/readme/part-6.svg)
-
-![Part 7: Splice tail](docs/assets/readme/part-7.svg)
-
-![Part 8: Prune](docs/assets/readme/part-8.svg)
-
-![Part 9: Historic](docs/assets/readme/part-9.svg)
-
-![Part 10: HTTP bridge](docs/assets/readme/part-10.svg)
-
-![Part 11: Plugins](docs/assets/readme/part-11.svg)
-
-## What a compile returns
-
-![What a compile returns](docs/assets/readme/output.svg)
-
-## Quick reference
-
-![Commands](docs/assets/readme/reference-1.svg)
-
-## Design principles
-
-![Design principles](docs/assets/readme/principles.svg)
-
-## Install
-
-Node >= 22.19. Optional peer dep `@earendil-works/pi-coding-agent` (only needed for the `pi` harness; `claude-code`/`messages` run Pi-free). The harness binary (`pi`/`claude`) on PATH only for `retcon start`.
+### Install
 
 ```bash
-npm i -g @retcon/core && retcon --help      # or: npx @retcon/core --help
+npm i -g @retcon/core
 ```
 
-From source (pinned Node 24.22.3 via mise):
+### First run
+
+Inside any git repo:
 
 ```bash
-git clone git@github.com:sij0sh/retcon.git && cd retcon && mise run setup   # or: npm ci
-```
-
-## Getting started
-
-```bash
-./bin/retcon compile --cwd test/fixtures/repo --checkpoint schemas/fixtures/valid-minimal.json --harness messages --stdout
+retcon compile --cwd . --goal "Fix rounding in money.js" --files src/money.js --baseline "npm test" --harness messages --stdout
 ```
 
 ```text
-5 JSONL chat messages: user goal; assistant toolCalls bash(git status/log)+read(src/money.js); 2 real tool results; closing assistant 'Context loaded. Next: implement.'
+{"role":"user","content":"Fix rounding in money.js"}
+{"role":"assistant",...,"tool_calls":[bash "git status -sb && git log ...", read "src/money.js"]}
+{"role":"tool",...,"content":"## main\n5c924e3 init"}
+{"role":"tool",...,"content":"// Money helpers. All amounts are integer minor units..."}
+{"role":"assistant",...,"tool_calls":[bash "npm test"]}
+{"role":"tool",...,"content":"<real test output>"}
+{"role":"assistant","content":"Context loaded.\n\nTask: Fix rounding in money.js\nNext: implement and verify."}
 ```
 
-The minimal checkpoint was planned, executed for real in the fixture repo, shaped by the auto-resolved dialect, and emitted by the `messages` harness. Drop `--harness messages --stdout` to get a forked Pi session path instead.
-
-Pipe a context packet instead of a checkpoint:
+### Resume in a harness
 
 ```bash
-echo '{"goal":"Check money.js","files":["src/money.js"]}' | retcon compile --cwd . --from-context - --harness messages --stdout
+retcon start --cwd . --goal "Fix rounding in money.js" --files src/money.js --harness claude-code --register
 ```
 
-As a library:
+`--register` writes the session into `~/.claude/projects/`; `start` then runs `claude --resume <id>` (needs `claude` on PATH). `compile --register --print-cmd` prints that command instead of launching.
+
+<details><summary>Library</summary>
 
 ```ts
-import { readFileSync } from "node:fs";
 import { compileSession, isRetconError } from "@retcon/core";
 
-const checkpoint = JSON.parse(readFileSync("checkpoint.json", "utf8"));
+const checkpoint = {
+  schema_version: 2,
+  task: { goal: "Fix rounding in money.js" },
+  files: ["src/money.js"],
+  recommended_thinking: "low",
+  closing_anchor: { say: "Context loaded." },
+};
 try {
-  const r = await compileSession({ cwd: process.cwd(), checkpoint, format: "jsonl" });
+  const r = await compileSession({ cwd: process.cwd(), checkpoint, target: { harness: "claude-code" }, format: "jsonl" });
   console.log(r.jsonl);
 } catch (e) {
   if (isRetconError(e)) console.error(e.code, e.message);
@@ -100,4 +88,34 @@ try {
 }
 ```
 
-<sub>Derived from src/*.ts, schemas/, package.json, mise.toml and a fixture run of `retcon compile`.</sub>
+</details>
+
+## Reference
+
+| Command | Does |
+|---|---|
+| `compile` | Checkpoint, context packet or `--goal`/`--files` -> session file (`--stdout`, `--register`, `--print-cmd`, `--dry-run`) |
+| `start` | `compile`, then launch the harness on the new session |
+| `historic` | Rebuild a frozen session at the end of a past slice, read via git |
+| `prune` | Fork an existing Pi session without superseded reads and errored retries (`--refresh` re-reads disk) |
+| `validate` | Check a checkpoint, slice set or context packet |
+| `inspect` | Integrity report for a Pi, Claude Code or messages session |
+| `serve` | Local HTTP bridge, `POST /v1/compile` on `127.0.0.1:7433` |
+
+<details><summary>Checkpoint fields and config</summary>
+
+Checkpoint (`schemas/curated-checkpoint.v2.json`): `task` (goal, targets, write_paths), `files` (paths or line slices), `baseline_cmd`, `verified_invariants`, `verified_pitfalls`, `verification_state`, `primer` (diagnosis, decisions, edit_plan, dead_ends), `continuation`, `closing_anchor`, `options` (read budgets, `prompt_style`). Full example: `schemas/fixtures/valid-full.json`.
+
+Read budget: 48000 bytes total, 16000 per whole file; larger files become a 100-line header read.
+
+Config precedence: CLI flags > `RETCON_*` env > `$XDG_CONFIG_HOME/retcon/config.json` > `~/.pi/agent/settings.json` > defaults.
+
+</details>
+
+## Status & docs
+
+Pre-1.0 (`0.1.x`); the library API may change between patch releases.
+
+- [Architecture](docs/architecture.md): pipeline and module tour
+- [Changelog](CHANGELOG.md)
+- [Checkpoint schema](schemas/curated-checkpoint.v2.json)
