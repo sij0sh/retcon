@@ -82,28 +82,6 @@
     "baseline_cmd": { "$ref": "#/$defs/nonEmpty" },
     "verified_invariants": { "$ref": "#/$defs/stringList" },
     "verified_pitfalls": { "$ref": "#/$defs/stringList" },
-    "verification_state": {
-      "type": "array",
-      "items": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": ["status", "text"],
-        "properties": {
-          "status": { "enum": ["verified", "unverified"] },
-          "text": { "$ref": "#/$defs/nonEmpty" }
-        }
-      }
-    },
-    "continuation": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["goal", "approach", "next"],
-      "properties": {
-        "goal": { "type": "string" },
-        "approach": { "type": "string" },
-        "next": { "type": "string" }
-      }
-    },
     "orient_think": { "type": "string" },
     "closing_anchor": {
       "type": "object",
@@ -119,8 +97,7 @@
       "additionalProperties": false,
       "properties": {
         "maxReadBytes": { "type": "integer", "minimum": 1 },
-        "maxSingleFileBytes": { "type": "integer", "minimum": 1 },
-        "prompt_style": { "enum": ["plain", "contract", "prose"] }
+        "maxSingleFileBytes": { "type": "integer", "minimum": 1 }
       }
     }
   }

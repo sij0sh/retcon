@@ -46,10 +46,11 @@ test("CLI rejects invalid input, harness, and style with exit 2 (BOM accepted)",
   const outDir = mkdtempSync(join(tmpdir(), "retcon-style-"));
   try {
     const style = runCli([
-      "compile", "--cwd", FIXTURE_REPO, "--goal", "x", "--out-dir", outDir, "--prompt-style", "bogus", "--json",
+      "compile", "--cwd", FIXTURE_REPO, "--goal", "x", "--out-dir", outDir, "--prompt-style", "plain", "--json",
     ]);
+    // --prompt-style was removed in 0.2.0: strict parseArgs rejects it.
     assert.equal(style.status, 2, style.stderr);
-    assert.match(style.stderr, /Unknown --prompt-style bogus/);
+    assert.match(style.stderr, /\[INVALID_INPUT\] Unknown option '--prompt-style'/);
   } finally {
     rmSync(outDir, { recursive: true, force: true });
   }
@@ -95,14 +96,12 @@ test("CLI validate, compile --dry-run, compile --from-context -, and inspect --s
       MINIMAL_CP,
       "--out-dir",
       outDir,
-      "--prompt-style",
-      "contract",
       "--json",
     ]);
     assert.equal(compiled.status, 0, compiled.stderr);
     const meta = JSON.parse(compiled.stdout);
     assert.ok(meta.fork);
-    assert.equal(meta.promptStyle, "contract");
+    assert.equal(meta.promptStyle, undefined);
 
     const inspected = runCli(["inspect", meta.fork, "--strict"]);
     assert.equal(inspected.status, 0, inspected.stderr);

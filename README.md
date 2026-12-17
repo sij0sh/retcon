@@ -104,7 +104,7 @@ try {
 
 <details><summary>Checkpoint fields and config</summary>
 
-Checkpoint (`schemas/curated-checkpoint.v2.json`): `task` (goal, targets, write_paths), `files` (paths or line slices), `baseline_cmd`, `verified_invariants`, `verified_pitfalls`, `verification_state`, `primer` (diagnosis, decisions, edit_plan, dead_ends), `continuation`, `closing_anchor`, `options` (read budgets, `prompt_style`). Full example: `schemas/fixtures/valid-full.json`.
+Checkpoint (`schemas/curated-checkpoint.v2.json`): `task` (goal, targets, write_paths), `files` (paths or line slices), `baseline_cmd`, `verified_invariants`, `verified_pitfalls`, `primer` (diagnosis, hypotheses, decisions, edit_plan, dead_ends), `orient_think`, `closing_anchor`, `options` (read budgets). `task.write_paths` renders as a Turn-1 `Write scope` line. Full example: `schemas/fixtures/valid-full.json`.
 
 Read budget: 48000 bytes total, 16000 per whole file; larger files become a 100-line header read.
 

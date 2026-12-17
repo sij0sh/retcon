@@ -18,7 +18,7 @@ export interface WorkspaceRunner {
   execute(call: LiveCall, id: string, signal?: AbortSignal): Promise<ToolOutcome>;
 }
 
-const DEFAULT_COMMAND_TIMEOUT_MS = 60_000;
+export const DEFAULT_COMMAND_TIMEOUT_MS = 60_000;
 const DEFAULT_MAX_READ_LINES = 2_000;
 const DEFAULT_MAX_READ_BYTES = 50 * 1024;
 const DEFAULT_MAX_BASH_BYTES = 50 * 1024;

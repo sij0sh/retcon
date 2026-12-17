@@ -9,7 +9,7 @@ import {
   compileHistoricSliceSet,
   gitSnapshotRunner,
   historicPrompt,
-  loadPiContextAt,
+  loadPiContext,
   loadPiMessages,
   piAncestryComplete,
   validateHistoricSliceSet,
@@ -139,16 +139,16 @@ test("historic: gitSnapshotRunner reads as of sha / snapshot, never live disk; b
   }
 });
 
-test("historic: loadPiContextAt follows the leaf's branch and Pi's compaction view; loadPiMessages defaults to the active leaf", () => {
+test("historic: loadPiContext follows the leaf's branch and Pi's compaction view; loadPiMessages defaults to the active leaf", () => {
   const file = piSession();
-  const ctx = loadPiContextAt(file, "a2");
+  const ctx = loadPiContext(file, "a2");
   const texts = ctx.map(text);
   assert.match(texts[0], /compacted into the following summary:[\s\S]*SUMMARY: init lock found/);
   assert.ok(texts.includes("widget uses an init lock"), "kept entry after summary");
   assert.ok(!texts.includes("first request: investigate widget"), "summarized entry dropped");
   assert.ok(!texts.some((t) => /abandoned/.test(t)), "sibling branch excluded");
-  assert.deepEqual(loadPiContextAt(file, "a3").map(text).slice(-2), ["abandoned branch", "abandoned answer"]);
-  assert.throws(() => loadPiContextAt(file, "nope"), /not found/);
+  assert.deepEqual(loadPiContext(file, "a3").map(text).slice(-2), ["abandoned branch", "abandoned answer"]);
+  assert.throws(() => loadPiContext(file, "nope"), /not found/);
   const leafTexts = loadPiMessages(file).map(text);
   assert.deepEqual(leafTexts.slice(-2), ["abandoned branch", "abandoned answer"]);
   assert.ok(!leafTexts.some((x) => /DeadlockError|init lock\./.test(x)), "sibling branch excluded");

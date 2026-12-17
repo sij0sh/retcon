@@ -18,12 +18,7 @@ import {
 import { loadRetconConfig, type ResolvedRetconConfig } from "./config.ts";
 import { isRetconError, RetconError } from "./errors.ts";
 import { compileSteps, gitState } from "./ir.ts";
-import {
-  type CuratedCheckpoint,
-  type PromptStyle,
-  type ThinkingLevel,
-  validateCheckpoint,
-} from "./manifest.ts";
+import { type CuratedCheckpoint, type ThinkingLevel, validateCheckpoint } from "./manifest.ts";
 import { loadPiMessages } from "./pi-loader.ts";
 import { createRetconServer } from "./serve.ts";
 import { compileSession, planCompileFiles, resolvePrefixThinking } from "./session.ts";
@@ -55,7 +50,6 @@ const COMPILE_OPTS: ParseArgsOptionsConfig = {
   baseline: { type: "string" },
   budget: { type: "string" },
   "max-single-file-bytes": { type: "string" },
-  "prompt-style": { type: "string" },
   "prefix-thinking": { type: "string" },
   "prefix-api": { type: "string" },
   "prefix-provider": { type: "string" },
@@ -72,14 +66,7 @@ const COMPILE_OPTS: ParseArgsOptionsConfig = {
   "dry-run": { type: "boolean", default: false },
 };
 
-const PROMPT_STYLES: readonly PromptStyle[] = ["plain", "contract", "prose"];
-
 function resolveCheckpointInput(v: Record<string, any>, cfg: ResolvedRetconConfig): CuratedCheckpoint {
-  const rawStyle = v["prompt-style"] as string | undefined;
-  if (rawStyle !== undefined && !PROMPT_STYLES.includes(rawStyle as PromptStyle)) {
-    throw new RetconError("INVALID_INPUT", `Unknown --prompt-style ${rawStyle} (expected ${PROMPT_STYLES.join("|")})`);
-  }
-  const style = rawStyle as PromptStyle | undefined;
   const budget = posInt(v.budget, "budget");
   const single = posInt(v["max-single-file-bytes"], "max-single-file-bytes");
   const files = (v.files ?? "")
@@ -96,7 +83,6 @@ function resolveCheckpointInput(v: Record<string, any>, cfg: ResolvedRetconConfi
       files,
       baseline: v.baseline,
       thinking: (v.thinking as ThinkingLevel | undefined) ?? cfg.thinking,
-      promptStyle: style ?? cfg.promptStyle,
       maxReadBytes: budget ?? cfg.maxReadBytes,
       maxSingleFileBytes: single ?? cfg.maxSingleFileBytes,
     });
@@ -108,9 +94,8 @@ function resolveCheckpointInput(v: Record<string, any>, cfg: ResolvedRetconConfi
       ...cp.options,
       ...(budget ? { maxReadBytes: budget } : {}),
       ...(single ? { maxSingleFileBytes: single } : {}),
-      ...(style ? { prompt_style: style } : {}),
     };
-    return style || budget || single ? validateCheckpoint({ ...cp, options: mergedOpts }) : cp;
+    return budget || single ? validateCheckpoint({ ...cp, options: mergedOpts }) : cp;
   }
 
   if (!v.goal) {
@@ -123,7 +108,6 @@ function resolveCheckpointInput(v: Record<string, any>, cfg: ResolvedRetconConfi
     { goal: v.goal, files, ...(v.baseline ? { baseline_cmd: v.baseline } : {}) },
     {
       thinking: (v.thinking as ThinkingLevel | undefined) ?? cfg.thinking,
-      promptStyle: style ?? cfg.promptStyle,
       maxReadBytes: budget ?? cfg.maxReadBytes,
       maxSingleFileBytes: single ?? cfg.maxSingleFileBytes,
     },

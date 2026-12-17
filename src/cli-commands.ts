@@ -6,18 +6,12 @@ import { contextToCheckpoint } from "./adapters/context.ts";
 import type { ResolvedRetconConfig } from "./config.ts";
 import { writeForkedSession } from "./emitters/index.ts";
 import { RetconError } from "./errors.ts";
-import { compileHistoricSliceSet, historicPrompt, type HistoricMode, validateHistoricSliceSet } from "./historic.ts";
+import { compileHistoricSliceSet, historicPrompt, type HistoricMode } from "./historic.ts";
+import { validateHistoricSliceSet } from "./historic-contract.ts";
 import { inspectSession } from "./inspect.ts";
 import { selectFiles, type ThinkingLevel, validateCheckpoint } from "./manifest.ts";
-import {
-  approxTokens,
-  dropPairs,
-  errorRetryIds,
-  loadPiMessages,
-  refreshReads,
-  supersededIds,
-  uncitedIds,
-} from "./prune.ts";
+import { loadPiMessages } from "./pi-loader.ts";
+import { approxTokens, dropPairs, errorRetryIds, refreshReads, supersededIds, uncitedIds } from "./prune.ts";
 
 export const TARGET_OPTS: ParseArgsOptionsConfig = {
   cwd: { type: "string" },

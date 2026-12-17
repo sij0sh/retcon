@@ -4,13 +4,8 @@ import { join } from "node:path";
 import { DEFAULT_MODEL, DEFAULT_PROVIDER, DEFAULT_THINKING } from "./defaults.ts";
 import type { Harness } from "./emitters/index.ts";
 import { RetconError } from "./errors.ts";
-import { DEFAULT_COMMAND_TIMEOUT_MS } from "./executor.ts";
-import {
-  DEFAULT_MAX_READ_BYTES,
-  DEFAULT_MAX_SINGLE_FILE_BYTES,
-  type PromptStyle,
-  type ThinkingLevel,
-} from "./manifest.ts";
+import { DEFAULT_MAX_READ_BYTES, DEFAULT_MAX_SINGLE_FILE_BYTES, type ThinkingLevel } from "./manifest.ts";
+import { DEFAULT_COMMAND_TIMEOUT_MS } from "./node-runner.ts";
 
 export interface RetconConfig {
   harness?: Harness;
@@ -19,7 +14,6 @@ export interface RetconConfig {
   api?: string;
   thinking?: ThinkingLevel;
   dialect?: string;
-  promptStyle?: PromptStyle;
   maxReadBytes?: number;
   maxSingleFileBytes?: number;
   commandTimeoutMs?: number;
@@ -32,7 +26,6 @@ export interface ResolvedRetconConfig {
   api?: string;
   thinking: ThinkingLevel;
   dialect?: string;
-  promptStyle: PromptStyle;
   maxReadBytes: number;
   maxSingleFileBytes: number;
   commandTimeoutMs: number;
@@ -40,7 +33,6 @@ export interface ResolvedRetconConfig {
 
 const HARNESSES = new Set<string>(["pi", "claude-code", "messages"]);
 const THINKING = new Set<string>(["off", "low", "high", "max"]);
-const PROMPT_STYLES = new Set<string>(["plain", "contract", "prose"]);
 const ALLOWED_KEYS = new Set([
   "harness",
   "provider",
@@ -48,7 +40,6 @@ const ALLOWED_KEYS = new Set([
   "api",
   "thinking",
   "dialect",
-  "promptStyle",
   "maxReadBytes",
   "maxSingleFileBytes",
   "commandTimeoutMs",
@@ -96,12 +87,6 @@ function validateConfigObject(raw: unknown, source: string): RetconConfig {
       throw new RetconError("INVALID_CONFIG", `${source}.thinking: expected off|low|high|max`);
     }
     out.thinking = obj.thinking as ThinkingLevel;
-  }
-  if (obj.promptStyle !== undefined) {
-    if (typeof obj.promptStyle !== "string" || !PROMPT_STYLES.has(obj.promptStyle)) {
-      throw new RetconError("INVALID_CONFIG", `${source}.promptStyle: expected plain|contract|prose`);
-    }
-    out.promptStyle = obj.promptStyle as PromptStyle;
   }
   if (obj.maxReadBytes !== undefined) out.maxReadBytes = parsePositiveInt(obj.maxReadBytes, `${source}.maxReadBytes`);
   if (obj.maxSingleFileBytes !== undefined) {
@@ -221,7 +206,6 @@ function readEnvConfig(env: NodeJS.ProcessEnv): RetconConfig {
   if (env.RETCON_API?.trim()) raw.api = env.RETCON_API.trim();
   if (env.RETCON_THINKING?.trim()) raw.thinking = env.RETCON_THINKING.trim();
   if (env.RETCON_DIALECT?.trim()) raw.dialect = env.RETCON_DIALECT.trim();
-  if (env.RETCON_PROMPT_STYLE?.trim()) raw.promptStyle = env.RETCON_PROMPT_STYLE.trim();
   if (env.RETCON_MAX_READ_BYTES?.trim()) {
     raw.maxReadBytes = parsePositiveInt(env.RETCON_MAX_READ_BYTES.trim(), "RETCON_MAX_READ_BYTES");
   }
@@ -257,7 +241,6 @@ export function loadRetconConfig(opts: { env?: NodeJS.ProcessEnv; file?: string 
     api: envCfg.api ?? fileCfg.api,
     thinking: envCfg.thinking ?? fileCfg.thinking ?? DEFAULT_THINKING,
     dialect: envCfg.dialect ?? fileCfg.dialect,
-    promptStyle: envCfg.promptStyle ?? fileCfg.promptStyle ?? "plain",
     maxReadBytes: envCfg.maxReadBytes ?? fileCfg.maxReadBytes ?? DEFAULT_MAX_READ_BYTES,
     maxSingleFileBytes: envCfg.maxSingleFileBytes ?? fileCfg.maxSingleFileBytes ?? DEFAULT_MAX_SINGLE_FILE_BYTES,
     commandTimeoutMs: envCfg.commandTimeoutMs ?? fileCfg.commandTimeoutMs ?? DEFAULT_COMMAND_TIMEOUT_MS,

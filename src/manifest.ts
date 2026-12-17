@@ -4,22 +4,6 @@ import { RetconError } from "./errors.ts";
 
 export type ThinkingLevel = "off" | "low" | "high" | "max";
 
-/** Turn-1 renderer, selected by CuratedCheckpoint.options.prompt_style (default "plain"). */
-export type PromptStyle = "plain" | "contract" | "prose";
-
-/** One line of the Execute Contract's verification ledger. */
-export interface VerificationItem {
-  status: "verified" | "unverified";
-  text: string;
-}
-
-/** Where the work stands, so a checkpointed run resumes instead of re-deriving. */
-export interface ContinuationState {
-  goal: string;
-  approach: string;
-  next: string;
-}
-
 /** Optional provenance of the repo the checkpoint was curated against. */
 export interface RepoInfo {
   root?: string;
@@ -68,7 +52,7 @@ export interface CuratedCheckpoint {
   task: {
     goal: string;
     targets?: string[];
-    /** Paths the worker may edit (contract: `Write scope`). */
+    /** Paths the worker may edit (rendered as a Turn-1 `Write scope` line). */
     write_paths?: string[];
   };
   recommended_thinking: ThinkingLevel;
@@ -78,10 +62,6 @@ export interface CuratedCheckpoint {
   baseline_cmd?: string;
   verified_invariants?: string[];
   verified_pitfalls?: string[];
-  /** Contract only: what is proven vs still to prove. */
-  verification_state?: VerificationItem[];
-  /** Contract only: goal / approach / next step. */
-  continuation?: ContinuationState;
   orient_think?: string;
   closing_anchor: {
     think?: string;
@@ -91,12 +71,10 @@ export interface CuratedCheckpoint {
     maxReadBytes?: number;
     /** Whole-file read cap; larger unsliced files are downgraded to a header read (default 16_000). */
     maxSingleFileBytes?: number;
-    prompt_style?: PromptStyle;
   };
 }
 
 const THINKING: ThinkingLevel[] = ["off", "low", "high", "max"];
-const STYLES: PromptStyle[] = ["plain", "contract", "prose"];
 
 export const DEFAULT_MAX_READ_BYTES = 48_000;
 
@@ -209,8 +187,7 @@ export function validateCheckpoint(raw: unknown): CuratedCheckpoint {
     "checkpoint",
     [
       "schema_version", "repo", "task", "recommended_thinking", "files", "repo_map", "primer", "baseline_cmd",
-      "verified_invariants", "verified_pitfalls", "verification_state", "continuation",
-      "orient_think", "closing_anchor", "options",
+      "verified_invariants", "verified_pitfalls", "orient_think", "closing_anchor", "options",
     ],
     ["schema_version", "task", "recommended_thinking", "files", "closing_anchor"],
   );
@@ -282,20 +259,6 @@ export function validateCheckpoint(raw: unknown): CuratedCheckpoint {
   str(cp.baseline_cmd, "baseline_cmd", true);
   list(cp.verified_invariants, "verified_invariants");
   list(cp.verified_pitfalls, "verified_pitfalls");
-  if (cp.verification_state !== undefined) {
-    if (!Array.isArray(cp.verification_state)) errs.push("verification_state: expected array");
-    else cp.verification_state.forEach((x, i) => {
-      const v = obj(x, `verification_state[${i}]`, ["status", "text"], ["status", "text"]);
-      if (v) {
-        oneOf(v.status, `verification_state[${i}].status`, ["verified", "unverified"]);
-        str(v.text, `verification_state[${i}].text`, true);
-      }
-    });
-  }
-  if (cp.continuation !== undefined) {
-    const c = obj(cp.continuation, "continuation", ["goal", "approach", "next"], ["goal", "approach", "next"]);
-    if (c) for (const k of ["goal", "approach", "next"]) str(c[k], `continuation.${k}`);
-  }
   str(cp.orient_think, "orient_think");
   if (cp.closing_anchor !== undefined) {
     const a = obj(cp.closing_anchor, "closing_anchor", ["think", "say"], ["say"]);
@@ -305,11 +268,10 @@ export function validateCheckpoint(raw: unknown): CuratedCheckpoint {
     }
   }
   if (cp.options !== undefined) {
-    const o = obj(cp.options, "options", ["maxReadBytes", "maxSingleFileBytes", "prompt_style"]);
+    const o = obj(cp.options, "options", ["maxReadBytes", "maxSingleFileBytes"]);
     if (o) {
       posInt(o.maxReadBytes, "options.maxReadBytes");
       posInt(o.maxSingleFileBytes, "options.maxSingleFileBytes");
-      oneOf(o.prompt_style, "options.prompt_style", STYLES);
     }
   }
   if (errs.length) throw new RetconError("INVALID_CHECKPOINT", `Invalid checkpoint: ${errs.join("; ")}`);

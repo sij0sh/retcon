@@ -74,9 +74,12 @@ export function findGoalOverlappingInvariants(goal: string, invariants: readonly
   return overlapping;
 }
 
-/** Turn-1 text before `prompt_style` existed: goal + verified invariants/pitfalls. Ignores the contract-only fields. */
-function renderPlain(cp: CuratedCheckpoint): string {
+/** Turn 1: goal, optional write scope, verified invariants/pitfalls. */
+export function renderTurn1(cp: CuratedCheckpoint): string {
   const sections = [cp.task.goal];
+  if (cp.task.write_paths?.length) {
+    sections.push(`Write scope: restrict edits to ${cp.task.write_paths.join(", ")}.`);
+  }
   if (cp.verified_invariants?.length) {
     sections.push(`Verified invariants:\n${cp.verified_invariants.map((x) => `- ${x}`).join("\n")}`);
   }
@@ -84,62 +87,6 @@ function renderPlain(cp: CuratedCheckpoint): string {
     sections.push(`Verified notes:\n${cp.verified_pitfalls.map((x) => `- ${x}`).join("\n")}`);
   }
   return sections.join("\n\n");
-}
-
-/** Execute Contract: roadmap section order, empty sections omitted. */
-export function renderExecuteContract(cp: CuratedCheckpoint): string {
-  const sections: string[] = ["# Execution Contract", `## Objective\n${cp.task.goal}`];
-  const constraints = (cp.verified_invariants ?? []).map((x) => `- ${x}`);
-  if (cp.task.write_paths?.length) {
-    constraints.push(`Write scope: restrict edits to ${cp.task.write_paths.join(", ")}.`);
-  }
-  if (constraints.length) sections.push(`## Constraints\n${constraints.join("\n")}`);
-  if (cp.verified_pitfalls?.length) {
-    sections.push(`## Verified Pitfalls\n${cp.verified_pitfalls.map((x) => `- ${x}`).join("\n")}`);
-  }
-  if (cp.verification_state?.length) {
-    sections.push(
-      `## Verification State\n${cp.verification_state.map((x) => `- [${x.status}] ${x.text}`).join("\n")}`,
-    );
-  }
-  if (cp.continuation) {
-    const c = cp.continuation;
-    sections.push(`## Continuation\n- Goal: ${c.goal}\n- Approach: ${c.approach}\n- Next: ${c.next}`);
-  }
-  return sections.join("\n\n");
-}
-
-/** Length-matched control for the contract: same facts, plain sentences, no headers or bracket tags. */
-export function renderProse(cp: CuratedCheckpoint): string {
-  const items = cp.verification_state ?? [];
-  const sentences: string[] = [];
-  const confirmed = [
-    ...items.filter((x) => x.status === "verified").map((x) => x.text),
-    ...(cp.verified_pitfalls ?? []),
-  ];
-  if (confirmed.length) sentences.push(`Already confirmed: ${confirmed.join(" ")}`);
-  const open = items.filter((x) => x.status === "unverified").map((x) => x.text);
-  if (open.length) sentences.push(`Still to prove with tests: ${open.join(" ")}`);
-  sentences.push(`Goal: ${cp.task.goal}`);
-  for (const inv of cp.verified_invariants ?? []) sentences.push(inv);
-  if (cp.continuation) {
-    sentences.push(`Approach: ${cp.continuation.approach}`);
-    sentences.push(`Start with: ${cp.continuation.next}`);
-  }
-  if (cp.task.write_paths?.length) sentences.push(`Only edit ${cp.task.write_paths.join(", ")}.`);
-  return sentences.join(" ");
-}
-
-/** Turn-1 renderer selected by `options.prompt_style` (default "plain"). No auto-enable from field presence. */
-export function renderTurn1(cp: CuratedCheckpoint): string {
-  switch (cp.options?.prompt_style ?? "plain") {
-    case "contract":
-      return renderExecuteContract(cp);
-    case "prose":
-      return renderProse(cp);
-    default:
-      return renderPlain(cp);
-  }
 }
 
 export interface CompileStepsOptions {

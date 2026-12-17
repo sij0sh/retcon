@@ -24,7 +24,9 @@ test("manifest: validator reports specific errors", () => {
   assert.throws(() => validateCheckpoint({ ...base, task: {} }), /task\.goal: required/);
   assert.throws(() => validateCheckpoint({ ...base, files: "a.ts" }), /files: expected array/);
   assert.throws(() => validateCheckpoint({ ...base, recommended_thinking: "medium" }), /recommended_thinking/);
-  assert.throws(() => validateCheckpoint({ ...base, options: { prompt_style: "xml" } }), /prompt_style/);
+  // prompt_style was removed in 0.2.0 (pi-graft <=0.3.1 still sends "plain": must drop it before upgrading)
+  assert.throws(() => validateCheckpoint({ ...base, options: { prompt_style: "plain" } }), /options\.prompt_style: unknown field/);
+  assert.throws(() => validateCheckpoint({ ...base, continuation: { goal: "", approach: "", next: "" } }), /continuation: unknown field/);
   assert.throws(() => validateCheckpoint({ ...base, repo: { head: "nothex" } }), /repo\.head/);
   assert.throws(() => validateCheckpoint(null), /expected object/);
   // undefined-valued keys are treated as absent

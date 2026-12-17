@@ -2,7 +2,8 @@
 // Generic (harness-agnostic, extension-agnostic): pair integrity, safe pruning, per-dialect thinking
 // routing, and re-timing so the spliced tail follows the prefix on one monotonic clock.
 import { isSignedApi, type DialectKind } from "./dialects/index.ts";
-import { piRunner, type WorkspaceRunner } from "./executor.ts";
+import { piRunner } from "./executor.ts";
+import type { WorkspaceRunner } from "./node-runner.ts";
 import { approxTokens, dropPairs, errorRetryIds, pairs, supersededIds, type Msg } from "./prune.ts";
 
 export interface PairIntegrity {
@@ -26,8 +27,6 @@ export function pairIntegrity(msgs: Msg[]): PairIntegrity {
   }
   return { orphanedResults, danglingCalls: [...called].filter((id) => !answered.has(id)) };
 }
-
-export const hasOrphanedToolResult = (msgs: Msg[]) => pairIntegrity(msgs).orphanedResults.length > 0;
 
 export interface SignatureIssue {
   index: number;

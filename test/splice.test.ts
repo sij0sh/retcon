@@ -7,7 +7,6 @@ import {
   compileSession,
   compileSteps,
   editedPaths,
-  hasOrphanedToolResult,
   lastThought,
   pairIntegrity,
   prepareTail,
@@ -75,7 +74,7 @@ const TAIL: Msg[] = [
 test("splice helpers: pairIntegrity, tailRounds/lastThought/editedPaths, rebaseMessages monotonic", () => {
   {
     const orphan: Msg = { role: "toolResult", toolCallId: "nope", content: [] };
-    assert.ok(hasOrphanedToolResult([user("x"), orphan]));
+    assert.deepEqual(pairIntegrity([user("x"), orphan]).orphanedResults, [orphan.toolCallId]);
     const dangling = call("read", { path: "a" })[0];
     assert.deepEqual(pairIntegrity([dangling]).danglingCalls, [dangling.content[0].id]);
   }

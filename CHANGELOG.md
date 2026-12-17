@@ -2,6 +2,14 @@
 
 All notable changes to `@retcon/core` are documented in this file.
 
+## 0.2.0
+
+Breaking cleanup (pre-1.0). pi-graft ≤0.3.1 pins `^0.1.39` and is unaffected; to upgrade it, drop `options.prompt_style: "plain"` from its checkpoint (output is otherwise byte-identical).
+
+- Remove the disproved A/B prompt styles: `options.prompt_style`, `verification_state`, `continuation` (checkpoint + JSON schema), `PromptStyle`/`VerificationItem`/`ContinuationState` types, `renderExecuteContract`/`renderProse`, `--prompt-style`, `RETCON_PROMPT_STYLE`, config `promptStyle`, `CompileResult.promptStyle`. Checkpoints carrying them now fail validation as unknown fields.
+- Fix: `task.write_paths` was only rendered by the removed contract/prose styles; Turn 1 now carries `Write scope: restrict edits to …` when set.
+- Remove back-compat shims: `compileCheckpoint` (`src/compile.ts`; use `compileSession`), `loadPiContextAt` (use `loadPiContext`), `hasOrphanedToolResult` (use `pairIntegrity`), `executeSteps`' positional `newId` overload (pass `{ newId }`), and re-exports of `pi-loader` from `prune.ts`/`@retcon/core/prune` and of `node-runner`/`repoPath` from `executor.ts`. `DEFAULT_COMMAND_TIMEOUT_MS` now has one definition (`node-runner.ts`).
+
 ## 0.1.40
 
 - Docs: rewrite README around handoff-to-memory framing with benchmark table, trade-offs, quick start, command/checkpoint reference, and proof images; move architecture diagram SVGs into `docs/assets/architecture/` and add `docs/architecture.md` module tour. No runtime changes.

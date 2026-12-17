@@ -12,7 +12,7 @@ How it works.
 - Default maxReadBytes 48000, maxSingleFileBytes 16000.
 - Oversize unsliced files become a header read of 100 lines.
 - Binary files are skipped from orient reads.
-- prompt_style: plain, contract or prose.
+- write_paths renders a Turn-1 write scope line.
 
 Why it matters. A bounded, validated input keeps the prefix small and stops bad checkpoints before any command runs.</desc>
 <style>
@@ -118,8 +118,8 @@ Why it matters. A bounded, validated input keeps the prefix small and stops bad 
 <text x="337.3" y="261.1" class="t m" font-size="13">Binary files are skipped from orient</text>
 <text x="337.3" y="280.6" class="t m" font-size="13">reads.</text>
 <circle cx="328.3" cy="301.0" r="2.2" class="dot"/>
-<text x="337.3" y="306.1" class="t m" font-size="13"><tspan class="c">prompt_style</tspan>: <tspan class="c">plain</tspan>, <tspan class="c">contract</tspan></text>
-<text x="337.3" y="325.6" class="t m" font-size="13">or <tspan class="c">prose</tspan>.</text>
+<text x="337.3" y="306.1" class="t m" font-size="13"><tspan class="c">write_paths</tspan> renders a Turn-1</text>
+<text x="337.3" y="325.6" class="t m" font-size="13">write scope line.</text>
 <rect x="580.7" y="125.5" width="257.3" height="220.0" rx="8" class="inset"/>
 <text x="594.7" y="148.5" class="label-accent" font-size="10.5">WHY IT MATTERS</text>
 <text x="594.7" y="171.2" class="t m" font-size="13">A bounded, validated input keeps the</text>

@@ -4,22 +4,28 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import test from "node:test";
-import { compileCheckpoint, renderTurn1 } from "../src/compile.ts";
+import { renderTurn1 } from "../src/ir.ts";
 import type { CuratedCheckpoint } from "../src/manifest.ts";
+import { loadPiMessages } from "../src/pi-loader.ts";
 import {
   dropPairs,
   errorRetryIds,
-  loadPiMessages,
   pairs,
   refreshReads,
   supersededIds,
   uncitedIds,
   type Msg,
 } from "../src/prune.ts";
+import { compileSession } from "../src/session.ts";
 import { FIXTURE, tmpDir, withTempDir } from "./helpers.ts";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const BIN = join(ROOT, "bin", "retcon");
+
+const forkOf = (r: { fork?: string }): string => {
+  assert.ok(r.fork, "expected a fork path");
+  return r.fork;
+};
 
 function mkTmp(prefix = "retcon-test-"): string {
   return tmpDir(prefix);
@@ -93,10 +99,10 @@ test("prune: refreshReads updates stale toolResult content from live disk", asyn
   });
 });
 
-test("compile: compileCheckpoint produces valid forked Pi session with v2 fields", async () => {
+test("compile: compileSession produces valid forked Pi session with v2 fields", async () => {
   const outDir = mkTmp("retcon-compile-");
   try {
-    const res = await compileCheckpoint({
+    const res = await compileSession({
       cwd: FIXTURE,
       outDir,
       checkpoint: {
@@ -114,13 +120,13 @@ test("compile: compileCheckpoint produces valid forked Pi session with v2 fields
       },
     });
 
-    assert.ok(existsSync(res.fork));
-    assert.ok(existsSync(res.source));
+    assert.ok(existsSync(forkOf(res)));
+    assert.ok(res.source && existsSync(res.source));
     assert.equal(res.thinking, "low");
     assert.deepEqual(res.files, ["src/discounts.js", "src/cache.js"]);
     assert.equal(typeof res.gitRepo, "boolean");
 
-    const msgs = loadPiMessages(res.fork);
+    const msgs = loadPiMessages(forkOf(res));
     assert.ok(msgs.length >= 4);
     assert.equal(msgs[0].role, "user");
     const userText = msgs[0].content.find((c: Msg) => c.type === "text").text;
@@ -137,7 +143,7 @@ test("cli: prune --refresh via BIN updates a compiled session", async () => {
   const srcDir = mkTmp("retcon-cli-src-");
   const out3 = mkTmp("retcon-cli-prune-");
   try {
-    const compiled = await compileCheckpoint({
+    const compiled = await compileSession({
       cwd: FIXTURE,
       outDir: srcDir,
       checkpoint: {
@@ -150,7 +156,7 @@ test("cli: prune --refresh via BIN updates a compiled session", async () => {
     });
     const pruneJson = execFileSync(
       BIN,
-      ["prune", compiled.fork, "--cwd", FIXTURE, "--out-dir", out3, "--refresh", "--json"],
+      ["prune", forkOf(compiled), "--cwd", FIXTURE, "--out-dir", out3, "--refresh", "--json"],
       { encoding: "utf8" },
     );
     const parsedPrune = JSON.parse(pruneJson);
@@ -176,76 +182,36 @@ const PLAIN_BASE: CuratedCheckpoint = {
   closing_anchor: { say: "Ready." },
 };
 
-const CONTRACT_FIELDS: CuratedCheckpoint = {
-  ...PLAIN_BASE,
-  task: { ...PLAIN_BASE.task, write_paths: ["src/", "test/"] },
-  verification_state: [
-    { status: "verified", text: "The suite ran once at HEAD before any edit." },
-    { status: "unverified", text: "Cached promos are shared between invoices." },
-  ],
-  continuation: {
-    goal: "Stop the mutation",
-    approach: "Clone before writing",
-    next: "Read src/discounts.js",
-  },
-};
-
-test("compile: plain vs contract prompt styles — Turn1 identity, section order, shared payload hash", async () => {
+test("compile: write_paths adds a Turn-1 Write scope line; payload hash independent of Turn 1", async () => {
   const plainDir = mkTmp("retcon-plain-");
-  const richDir = mkTmp("retcon-rich-");
-  const contractDir = mkTmp("retcon-contract-");
+  const scopedDir = mkTmp("retcon-scoped-");
   try {
-    const plain = await compileCheckpoint({ cwd: FIXTURE, outDir: plainDir, checkpoint: PLAIN_BASE });
-    const rich = await compileCheckpoint({ cwd: FIXTURE, outDir: richDir, checkpoint: CONTRACT_FIELDS });
-    const contract = await compileCheckpoint({
+    const plain = await compileSession({ cwd: FIXTURE, outDir: plainDir, checkpoint: PLAIN_BASE });
+    const scoped = await compileSession({
       cwd: FIXTURE,
-      outDir: contractDir,
-      checkpoint: { ...CONTRACT_FIELDS, options: { prompt_style: "contract" } },
+      outDir: scopedDir,
+      checkpoint: { ...PLAIN_BASE, task: { ...PLAIN_BASE.task, write_paths: ["src/", "test/"] } },
     });
-
-    // Contract-only fields leave the plain Turn 1 byte-identical.
-    assert.equal(plain.promptStyle, "plain");
-    assert.equal(rich.promptStyle, "plain");
-    assert.equal(firstUserText(rich.fork), firstUserText(plain.fork));
-    assert.equal(rich.turn1Sha256, plain.turn1Sha256);
-    assert.equal(rich.turn1Chars, plain.turn1Chars);
-    assert.doesNotMatch(firstUserText(rich.fork), /Verification State|Continuation|Write scope/);
-
-    // prompt_style 'contract' renders the sections in roadmap order.
-    assert.equal(contract.promptStyle, "contract");
-    const text = firstUserText(contract.fork);
-    const contractOrder = [
-      "# Execution Contract",
-      "## Objective",
-      "## Constraints",
-      "## Verified Pitfalls",
-      "## Verification State",
-      "## Continuation",
-    ].map((h) => text.indexOf(h));
-    assert.ok(contractOrder.every((i) => i >= 0), text);
-    assert.deepEqual([...contractOrder].sort((a, b) => a - b), contractOrder);
-    assert.match(text, /^- \[verified\] The suite ran once at HEAD before any edit\.$/m);
-    assert.match(text, /^- \[unverified\] Cached promos are shared between invoices\.$/m);
-    assert.match(text, /Write scope: restrict edits to src\/, test\/\./);
-    assert.match(text, /- Next: Read src\/discounts\.js/);
-
-    // Contract and plain share one payload hash but differ in Turn 1.
-    assert.equal(contract.payloadSha256, plain.payloadSha256);
-    assert.notEqual(contract.turn1Sha256, plain.turn1Sha256);
-    assert.equal(contract.turn1Sha256, createHash("sha256").update(firstUserText(contract.fork)).digest("hex"));
+    const plainText = firstUserText(forkOf(plain));
+    const scopedText = firstUserText(forkOf(scoped));
+    assert.doesNotMatch(plainText, /Write scope/);
+    assert.equal(
+      scopedText,
+      plainText.replace("Fix promo cache mutation", "Fix promo cache mutation\n\nWrite scope: restrict edits to src/, test/."),
+    );
+    assert.equal(scoped.payloadSha256, plain.payloadSha256);
+    assert.notEqual(scoped.turn1Sha256, plain.turn1Sha256);
+    assert.equal(scoped.turn1Sha256, createHash("sha256").update(scopedText).digest("hex"));
+    assert.equal(scoped.turn1Chars, scopedText.length);
   } finally {
     rmSync(plainDir, { recursive: true, force: true });
-    rmSync(richDir, { recursive: true, force: true });
-    rmSync(contractDir, { recursive: true, force: true });
+    rmSync(scopedDir, { recursive: true, force: true });
   }
 });
 
-test("compile: rendered contract and prose expose no harness seams", () => {
+test("compile: rendered Turn 1 exposes no harness seams", () => {
   const seams = /retcon|checkpoint|benchmark|bench|eval|hidden test|synthetic|harness/i;
-  for (const style of ["contract", "prose"] as const) {
-    const text = renderTurn1({ ...CONTRACT_FIELDS, options: { prompt_style: style } });
-    assert.ok(text.length > 0);
-    assert.doesNotMatch(text, seams, style);
-  }
-  assert.doesNotMatch(renderTurn1({ ...CONTRACT_FIELDS, options: { prompt_style: "prose" } }), /[#[]/);
+  const text = renderTurn1({ ...PLAIN_BASE, task: { ...PLAIN_BASE.task, write_paths: ["src/"] } });
+  assert.ok(text.length > 0);
+  assert.doesNotMatch(text, seams);
 });

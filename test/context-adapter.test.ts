@@ -34,14 +34,14 @@ test("contextToCheckpoint converts remember-shaped packet into valid CuratedChec
     baseline_cmd: "npm test",
   };
 
-  const cp = contextToCheckpoint(packet, { thinking: "high", promptStyle: "contract" });
+  const cp = contextToCheckpoint(packet, { thinking: "high" });
   // Re-validates cleanly under strict validator
   const validated = validateCheckpoint(cp);
 
   assert.equal(validated.schema_version, 2);
   assert.equal(validated.task.goal, "Fix rounding bug in money.js");
   assert.equal(validated.recommended_thinking, "high");
-  assert.equal(validated.options?.prompt_style, "contract");
+  assert.deepEqual(validated.options, {});
   assert.deepEqual(validated.files, [
     "src/money.js",
     { path: "src/calc.js", offset: 10, limit: 16, symbols: ["roundCents"] },

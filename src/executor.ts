@@ -1,7 +1,7 @@
 // Stage 2 — Executor: runs each planned tool call for real in `cwd`. No globals (env/cwd) touched,
 // so concurrent compiles in different workspaces cannot interfere. The Pi SDK is loaded lazily on
 // first use (type-only import below), so importing this module never requires the peer dependency;
-// the pure-Node runner lives in node-runner.ts and is re-exported here for back-compat.
+// the pure-Node runner lives in node-runner.ts.
 import type * as PiCodingAgent from "@earendil-works/pi-coding-agent";
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -11,16 +11,13 @@ import type { Call, LiveCall, RecordedCall, Step, TurnPlan } from "./ir.ts";
 import { repoPath, resolveContainedPath } from "./manifest.ts";
 import {
   buildCallSignal,
+  DEFAULT_COMMAND_TIMEOUT_MS,
   formatReadWindow,
   throwIfAborted,
   type ToolOutcome,
   type WorkspaceRunner,
 } from "./node-runner.ts";
 
-export { formatReadWindow, nodeRunner, type NodeRunnerOptions, type ToolOutcome, type WorkspaceRunner } from "./node-runner.ts";
-export { repoPath };
-
-export const DEFAULT_COMMAND_TIMEOUT_MS = 60_000;
 export const DEFAULT_GIT_TIMEOUT_MS = 30_000;
 
 export interface PiRunnerOptions {
@@ -247,9 +244,8 @@ function isRecordedCall(call: Call): call is RecordedCall {
 export async function executeSteps(
   steps: TurnPlan,
   runner: WorkspaceRunner,
-  optsOrNewId: (() => string) | ExecuteStepsOptions = defaultCallId,
+  opts: ExecuteStepsOptions = {},
 ): Promise<ExecutedTurn[]> {
-  const opts = typeof optsOrNewId === "function" ? { newId: optsOrNewId } : optsOrNewId;
   const newId = opts.newId ?? defaultCallId;
   const signal = opts.signal;
   const out: ExecutedTurn[] = [];

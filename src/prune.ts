@@ -3,9 +3,6 @@ import { normalize } from "node:path";
 import { RetconError } from "./errors.ts";
 import { resolveContainedPath } from "./manifest.ts";
 
-// Pi session loading lives in pi-loader.ts (zero-dep, sync); re-exported here for back-compat.
-export { loadPiContext, loadPiMessages, piAncestryComplete } from "./pi-loader.ts";
-
 export type Msg = Record<string, any>;
 
 export interface Pair {

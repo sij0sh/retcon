@@ -1,6 +1,5 @@
 // Public library surface.
 export { compileSession, CONTINUE_PROMPT, continuePromptFor, type CompileRequest, type CompileResult, type CompileTarget } from "./session.ts";
-export { compileCheckpoint } from "./compile.ts";
 export { DEFAULT_MODEL, DEFAULT_PROVIDER, DEFAULT_THINKING } from "./defaults.ts";
 export { isRetconError, RetconError, type RetconErrorCode } from "./errors.ts";
 export { configPath, loadRetconConfig, lookupPiModelApi, type ApiSource, type ResolvedRetconConfig, type RetconConfig } from "./config.ts";
@@ -22,25 +21,20 @@ export {
   selectFiles,
   validateCheckpoint,
   type CheckpointPrimer,
-  type ContinuationState,
   type CuratedCheckpoint,
   type FileSlice,
   type FileSpec,
-  type PromptStyle,
   type RepoInfo,
   type RepoMap,
   type SelectFilesOptions,
   type SelectFilesResult,
   type ThinkingLevel,
-  type VerificationItem,
 } from "./manifest.ts";
 export {
   compileSteps,
   findGoalOverlappingInvariants,
   gitState,
   renderClosingAnchor,
-  renderExecuteContract,
-  renderProse,
   renderTurn1,
   type Call,
   type CompileStepsOptions,
@@ -51,25 +45,26 @@ export {
   type TurnPlan,
 } from "./ir.ts";
 export {
-  DEFAULT_COMMAND_TIMEOUT_MS,
   DEFAULT_GIT_TIMEOUT_MS,
   defaultCallId,
   executeSteps,
-  formatReadWindow,
   gitSnapshotRunner,
   historicText,
-  nodeRunner,
   piRunner,
-  repoPath,
   type ExecuteStepsOptions,
   type GitSnapshotOptions,
   type ExecutedCall,
   type ExecutedTurn,
-  type NodeRunnerOptions,
   type PiRunnerOptions,
+} from "./executor.ts";
+export {
+  DEFAULT_COMMAND_TIMEOUT_MS,
+  formatReadWindow,
+  nodeRunner,
+  type NodeRunnerOptions,
   type ToolOutcome,
   type WorkspaceRunner,
-} from "./executor.ts";
+} from "./node-runner.ts";
 export {
   apiFor,
   DIALECTS,
@@ -114,7 +109,6 @@ export { createRetconServer, type RetconServerOptions } from "./serve.ts";
 export { runHook, type PluginContext, type RetconPlugin } from "./plugins.ts";
 export {
   editedPaths,
-  hasOrphanedToolResult,
   inferApiFor,
   lastThought,
   pairIntegrity,
@@ -135,18 +129,19 @@ export {
   compileHistoricSliceSet,
   historicClosing,
   historicPrompt,
-  loadPiContextAt,
   selectHistoricFiles,
   unsnapshotted,
-  validateHistoricSliceSet,
-  type AsOfBasis,
   type HistoricCompileRequest,
   type HistoricCompileResult,
   type HistoricMode,
-  type HistoricPassage,
   type HistoricSetResult,
+  type SelectHistoricFilesResult,
+} from "./historic.ts";
+export {
+  validateHistoricSliceSet,
+  type AsOfBasis,
+  type HistoricPassage,
   type HistoricSlice,
   type HistoricSliceSet,
-  type SelectHistoricFilesResult,
   type SliceEndKind,
-} from "./historic.ts";
+} from "./historic-contract.ts";

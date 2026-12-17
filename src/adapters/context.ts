@@ -2,7 +2,6 @@ import { RetconError } from "../errors.ts";
 import {
   type CuratedCheckpoint,
   type FileSpec,
-  type PromptStyle,
   type RepoInfo,
   type RepoMap,
   type ThinkingLevel,
@@ -41,7 +40,6 @@ export interface ContextAdapterOptions {
   files?: string[];
   baseline?: string;
   thinking?: ThinkingLevel;
-  promptStyle?: PromptStyle;
   maxReadBytes?: number;
   maxSingleFileBytes?: number;
 }
@@ -180,7 +178,6 @@ export function contextToCheckpoint(raw: unknown, opts: ContextAdapterOptions = 
     options: {
       ...(opts.maxReadBytes ? { maxReadBytes: opts.maxReadBytes } : {}),
       ...(opts.maxSingleFileBytes ? { maxSingleFileBytes: opts.maxSingleFileBytes } : {}),
-      ...(opts.promptStyle ? { prompt_style: opts.promptStyle } : {}),
     },
   });
 }

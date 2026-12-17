@@ -9,7 +9,7 @@ import { DEFAULT_MODEL, DEFAULT_PROVIDER, DEFAULT_THINKING } from "./defaults.ts
 import { apiFor, modelHints, resolveDialect, type DialectKind } from "./dialects/index.ts";
 import { resolveEmitter, type Harness, type LaunchSpec } from "./emitters/index.ts";
 import { RetconError } from "./errors.ts";
-import { executeSteps, nodeRunner, piRunner, type WorkspaceRunner } from "./executor.ts";
+import { executeSteps, piRunner } from "./executor.ts";
 import { compileSteps, findGoalOverlappingInvariants, gitState, renderTurn1 } from "./ir.ts";
 import {
   DEFAULT_MAX_READ_BYTES,
@@ -20,10 +20,10 @@ import {
   type CuratedCheckpoint,
   type FileSlice,
   type FileSpec,
-  type PromptStyle,
   type SelectFilesResult,
   type ThinkingLevel,
 } from "./manifest.ts";
+import { nodeRunner, type WorkspaceRunner } from "./node-runner.ts";
 import { runHook, type PluginContext, type RetconPlugin } from "./plugins.ts";
 import { approxTokens, type Msg } from "./prune.ts";
 import { editedPaths, inferApiFor, pairIntegrity, prepareTail, rebaseMessages, refreshTailReads, signatureIntegrity, type TailReport } from "./splice.ts";
@@ -112,7 +112,6 @@ export interface CompileResult {
   approxTokens: number;
   messageCount: number;
   gitRepo: boolean;
-  promptStyle: PromptStyle;
   turn1Chars: number;
   turn1Sha256: string;
   payloadSha256: string;
@@ -320,7 +319,7 @@ export async function compileSession(req: CompileRequest): Promise<CompileResult
   const dropFiles = temp && format === "jsonl" && !emitted.registered;
   if (dropFiles) rmSync(outDir, { recursive: true, force: true });
 
-  // Stable across styles/efforts/dialects: only the real tool payload, never ids, timestamps or details.
+  // Stable across efforts/dialects: only the real tool payload, never ids, timestamps or details.
   const payloadSha256 = sha256(
     messages
       .filter((m) => m.role === "toolResult")
@@ -349,7 +348,6 @@ export async function compileSession(req: CompileRequest): Promise<CompileResult
     approxTokens: approxTokens(messages),
     messageCount: messages.length,
     gitRepo: repo.repo,
-    promptStyle: effective.options?.prompt_style ?? "plain",
     turn1Chars: turn1.length,
     turn1Sha256: sha256(turn1),
     payloadSha256,

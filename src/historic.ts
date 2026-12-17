@@ -12,9 +12,9 @@ import { DEFAULT_MODEL, DEFAULT_PROVIDER, DEFAULT_THINKING } from "./defaults.ts
 import { apiFor, modelHints, resolveDialect, type DialectKind } from "./dialects/index.ts";
 import { resolveEmitter, type Harness, type LaunchSpec } from "./emitters/index.ts";
 import { RetconError } from "./errors.ts";
-import { executeSteps, gitSnapshotRunner, historicText, repoPath, type GitSnapshotOptions } from "./executor.ts";
+import { executeSteps, gitSnapshotRunner, historicText, type GitSnapshotOptions } from "./executor.ts";
 import type { Call, Step } from "./ir.ts";
-import { DEFAULT_MAX_READ_BYTES, DEFAULT_MAX_SINGLE_FILE_BYTES, HEADER_LINES, type FileSlice, type ThinkingLevel } from "./manifest.ts";
+import { DEFAULT_MAX_READ_BYTES, DEFAULT_MAX_SINGLE_FILE_BYTES, HEADER_LINES, repoPath, type FileSlice, type ThinkingLevel } from "./manifest.ts";
 import { runHook, type PluginContext, type RetconPlugin } from "./plugins.ts";
 import { loadPiContext, piAncestryComplete } from "./pi-loader.ts";
 import { approxTokens, type Msg } from "./prune.ts";
@@ -30,12 +30,7 @@ import {
   validateHistoricSliceSet,
 } from "./historic-contract.ts";
 
-export { type AsOfBasis, type HistoricPassage, type HistoricSlice, type HistoricSliceSet, type SliceEndKind, validateHistoricSliceSet };
-
-// ---------------------------------------------------------------- loaders
-
-/** Pi's model context exactly as it stood at `entryId` (see `loadPiContext`). */
-export const loadPiContextAt = (sessionFile: string, entryId: string): Msg[] => loadPiContext(sessionFile, entryId);
+// ---------------------------------------------------------------- frozen file selection
 
 export interface SelectHistoricFilesResult {
   selected: FileSlice[];
