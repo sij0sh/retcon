@@ -9,7 +9,7 @@ import { DEFAULT_MODEL, DEFAULT_PROVIDER, DEFAULT_THINKING } from "./defaults.ts
 import { apiFor, modelHints, resolveDialect, type DialectKind } from "./dialects/index.ts";
 import { resolveEmitter, type EmitContext, type Harness, type LaunchSpec } from "./emitters/index.ts";
 import { RetconError } from "./errors.ts";
-import { executeSteps, piRunner } from "./executor.ts";
+import { defaultReadRunner, executeSteps } from "./executor.ts";
 import { compileSteps, findGoalOverlappingInvariants, gitState, renderTurn1 } from "./ir.ts";
 import {
   DEFAULT_MAX_READ_BYTES,
@@ -352,7 +352,7 @@ export async function compileSession(req: CompileRequest): Promise<CompileResult
   const runner =
     req.runner ??
     (harness === "pi"
-      ? piRunner(req.cwd, { commandTimeoutMs: req.commandTimeoutMs })
+      ? defaultReadRunner(req.cwd, { commandTimeoutMs: req.commandTimeoutMs })
       : nodeRunner(req.cwd, {
           commandTimeoutMs: req.commandTimeoutMs,
           readStyle: harness === "claude-code" ? "numbered" : "raw",

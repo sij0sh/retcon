@@ -24,6 +24,8 @@ const DEFAULT_GIT_TIMEOUT_MS = 30_000;
 export interface PiRunnerOptions {
   /** Per-tool-call timeout in ms (default 60_000). A bash call's `args.timeout` (seconds) caps below this. */
   commandTimeoutMs?: number;
+  /** Host-loaded `createCodingTools` (e.g. from Pi's extension loader); bypasses native dynamic `import()`. */
+  createCodingTools?: typeof PiCodingAgent.createCodingTools;
 }
 
 export interface ExecuteStepsOptions {
@@ -92,9 +94,9 @@ export function piRunner(cwd: string, opts: PiRunnerOptions = {}): WorkspaceRunn
 
   const getTools = () => {
     if (!toolsPromise) {
-      toolsPromise = loadPiSdk().then(({ createCodingTools }) =>
-        Object.fromEntries(createCodingTools(cwd).map((t) => [t.name, t])),
-      );
+      const inject = opts.createCodingTools;
+      const list = inject ? Promise.resolve().then(() => inject(cwd)) : loadPiSdk().then((sdk) => sdk.createCodingTools(cwd));
+      toolsPromise = list.then((tools) => Object.fromEntries(tools.map((t) => [t.name, t])));
     }
     return toolsPromise;
   };
@@ -129,6 +131,7 @@ export function piRunner(cwd: string, opts: PiRunnerOptions = {}): WorkspaceRunn
 
 /** Pi tools when the optional `@earendil-works/pi-coding-agent` peer is installed, else the pure-Node runner. */
 export function defaultReadRunner(cwd: string, opts: PiRunnerOptions = {}): WorkspaceRunner {
+  if (opts.createCodingTools) return piRunner(cwd, opts);
   let resolved: Promise<WorkspaceRunner> | undefined;
   const get = () =>
     (resolved ??= tryLoadPiSdk().then((sdk) => (sdk ? piRunner(cwd, opts) : nodeRunner(cwd, { commandTimeoutMs: opts.commandTimeoutMs }))));

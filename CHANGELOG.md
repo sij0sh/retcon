@@ -2,6 +2,11 @@
 
 All notable changes to `@retcon/core` are documented in this file.
 
+## 0.2.4
+
+- `compileSession` (`harness: "pi"`) defaults to `defaultReadRunner`: Pi tools when the optional `@earendil-works/pi-coding-agent` peer resolves, else `nodeRunner`. Fixes `EXECUTION_FAILED` on peer-absent installs (e.g. Pi `git:` extensions installed `--omit=dev`).
+- `PiRunnerOptions.createCodingTools`: inject host-loaded Pi tools; bypasses native dynamic `import()`.
+
 ## 0.2.3
 
 Edge-case cleanup (from `.agents/artifacts/edge-case-tweaks.md`).

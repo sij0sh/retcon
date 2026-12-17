@@ -123,3 +123,17 @@ test(
     );
   }),
 );
+
+test(
+  "piRunner uses injected createCodingTools instead of importing the Pi SDK",
+  withTempDirs(async (cwd) => {
+    let boundCwd: string | undefined;
+    const createCodingTools = ((dir: string) => {
+      boundCwd = dir;
+      return [{ name: "read", execute: async () => ({ content: [{ type: "text", text: "injected" }], details: { ok: 1 } }) }];
+    }) as unknown as NonNullable<Parameters<typeof piRunner>[1]>["createCodingTools"];
+    const out = await piRunner(cwd, { createCodingTools }).execute({ tool: "read", args: { path: "a.txt" } }, "call_1");
+    assert.equal(boundCwd, cwd);
+    assert.deepEqual(out, { content: [{ type: "text", text: "injected" }], details: { ok: 1 }, isError: false });
+  }),
+);
