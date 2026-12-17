@@ -55,6 +55,15 @@ test("pipeline: signed_boundary emits zero thinking and ends on a completed assi
   }
 });
 
+test("pipeline: session_info title is goal line 1; title:false omits it", async () => {
+  const goal = "Fix rounding\nApproach: keep simple\nAlready done: tests";
+  const names = (jsonl: string) => parseJsonl(jsonl).filter((l: any) => l.type === "session_info").map((l: any) => l.name);
+  const r = await compileSession({ cwd: FIXTURE, checkpoint: { ...CP, task: { goal } }, format: "jsonl" });
+  assert.deepEqual(names(r.jsonl!), ["Fix rounding"]);
+  const off = await compileSession({ cwd: FIXTURE, checkpoint: { ...CP, task: { goal } }, format: "jsonl", title: false });
+  assert.deepEqual(names(off.jsonl!), []);
+});
+
 test("pipeline: none dialect strips thinking metadata; thinking off resolves to none", async () => {
   assert.equal(resolveDialect({ provider: "commandcode", model: "x", thinking: "off" }).kind, "none");
   const r = await compileSession({ cwd: FIXTURE, checkpoint: CP, target: { dialect: "none" }, format: "jsonl" });

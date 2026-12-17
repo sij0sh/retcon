@@ -93,10 +93,11 @@ export function resolveCheckpointInput(v: Record<string, any>, cfg: ResolvedRetc
     throw new RetconError("INVALID_INPUT", "Use either --baseline or --baseline-recorded, not both");
   }
   // Shape errors surface from validateCheckpoint (INVALID_CHECKPOINT) on every input path.
-  const baselineRecorded =
-    v["baseline-recorded"] !== undefined
-      ? (readJsonInput(v["baseline-recorded"], "--baseline-recorded") as BaselineRecorded)
-      : undefined;
+  const rawRecorded = v["baseline-recorded"] !== undefined ? readJsonInput(v["baseline-recorded"], "--baseline-recorded") : undefined;
+  if (rawRecorded !== undefined && (typeof rawRecorded !== "object" || rawRecorded === null || Array.isArray(rawRecorded))) {
+    throw new RetconError("INVALID_CHECKPOINT", "Invalid checkpoint: baseline_recorded: expected object");
+  }
+  const baselineRecorded = rawRecorded as BaselineRecorded | undefined;
   const adapterOpts = {
     thinking: (v.thinking as ThinkingLevel | undefined) ?? cfg.thinking,
     maxReadBytes: budget ?? cfg.maxReadBytes,
@@ -124,6 +125,9 @@ export function resolveCheckpointInput(v: Record<string, any>, cfg: ResolvedRetc
       const content =
         typeof baselineRecorded.content === "string" ? trimBaselineTail(baselineRecorded.content) : baselineRecorded.content;
       cp = validateCheckpoint({ ...rest, baseline_recorded: { ...baselineRecorded, content } });
+    } else if (v.baseline !== undefined) {
+      const { baseline_recorded: _drop, ...rest } = cp;
+      cp = validateCheckpoint({ ...rest, baseline_cmd: v.baseline });
     }
     if (!budget && !single) return cp;
     const options = {
@@ -248,6 +252,7 @@ export async function runPrune(rest: string[], cfg: ResolvedRetconConfig, usage:
       cwd: { type: "string" },
       "out-dir": { type: "string" },
       refresh: { type: "boolean", default: false },
+      timeout: { type: "string" },
       "keep-paths": { type: "string" },
       json: { type: "boolean", default: false },
       help: { type: "boolean", short: "h", default: false },
@@ -269,7 +274,8 @@ export async function runPrune(rest: string[], cfg: ResolvedRetconConfig, usage:
   let messages = dropPairs(before, drop);
   let refreshed: string[] = [];
   if (v.refresh) {
-    const r = await refreshReads(messages, { cwd });
+    const commandTimeoutMs = posInt(v.timeout as string | undefined, "timeout") ?? cfg.commandTimeoutMs;
+    const r = await refreshReads(messages, { cwd, commandTimeoutMs });
     messages = r.messages;
     refreshed = r.changed;
   }

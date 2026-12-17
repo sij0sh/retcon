@@ -54,6 +54,7 @@ function toRequest(body: any): CompileRequest {
     includeGitDiff: body.includeGitDiff,
     parentSession: body.parentSession,
     register: body.register,
+    title: body.title,
   };
 }
 

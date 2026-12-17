@@ -224,6 +224,16 @@ test("CLI --baseline-recorded: goal, --checkpoint (replaces baseline_cmd) and va
     const bad = runCli(["compile", "--cwd", FIXTURE_REPO, "--goal", "x", "--baseline-recorded", rec, "--stdout"]);
     assert.equal(bad.status, 2);
     assert.match(bad.stderr, /INVALID_CHECKPOINT.*baseline_recorded\.content: required/);
+    writeFileSync(rec, "[1,2,3]");
+    const arr = runCli(["compile", "--cwd", FIXTURE_REPO, "--goal", "x", "--baseline-recorded", rec, "--stdout"]);
+    assert.equal(arr.status, 2);
+    assert.match(arr.stderr, /INVALID_CHECKPOINT.*baseline_recorded: expected object/);
+    const recCp = join(dir, "cp-recorded.json");
+    writeFileSync(recCp, JSON.stringify({ ...JSON.parse(readFileSync(MINIMAL_CP, "utf8")), baseline_recorded: { command: "old", content: "stale-recorded" } }));
+    const over = runCli(["compile", "--cwd", FIXTURE_REPO, "--checkpoint", recCp, "--baseline", "echo fresh-baseline", "--stdout"]);
+    assert.equal(over.status, 0, over.stderr);
+    assert.equal(over.stdout.includes("stale-recorded"), false, "--baseline replaces checkpoint baseline_recorded");
+    assert.ok(over.stdout.includes("fresh-baseline"));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

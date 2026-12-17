@@ -13,6 +13,7 @@ import {
   buildCallSignal,
   DEFAULT_COMMAND_TIMEOUT_MS,
   formatReadWindow,
+  nodeRunner,
   throwIfAborted,
   type ToolOutcome,
   type WorkspaceRunner,
@@ -122,6 +123,18 @@ export function piRunner(cwd: string, opts: PiRunnerOptions = {}): WorkspaceRunn
         throwIfAborted(callerSignal, callSignal, `tool ${call.tool}`, requestedMs);
         return { content: [{ type: "text", text: e instanceof Error ? e.message : String(e) }], isError: true };
       }
+    },
+  };
+}
+
+/** Pi tools when the optional `@earendil-works/pi-coding-agent` peer is installed, else the pure-Node runner. */
+export function defaultReadRunner(cwd: string, opts: PiRunnerOptions = {}): WorkspaceRunner {
+  let resolved: Promise<WorkspaceRunner> | undefined;
+  const get = () =>
+    (resolved ??= tryLoadPiSdk().then((sdk) => (sdk ? piRunner(cwd, opts) : nodeRunner(cwd, { commandTimeoutMs: opts.commandTimeoutMs }))));
+  return {
+    async execute(call, id, signal) {
+      return (await get()).execute(call, id, signal);
     },
   };
 }

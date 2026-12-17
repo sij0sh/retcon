@@ -67,9 +67,12 @@ export function trimBaselineTail(content: string, maxBytes = DEFAULT_BASELINE_TA
   const buf = Buffer.from(content, "utf8");
   if (buf.length <= maxBytes) return content;
   const note = (n: number) => `[… ${n} earlier bytes omitted]\n`;
-  let start = buf.length - Math.max(0, maxBytes - Buffer.byteLength(note(buf.length)));
+  const banner = Buffer.byteLength(note(buf.length));
+  // Cap smaller than the banner: raw tail only, so the result never exceeds maxBytes.
+  let start = buf.length - (banner >= maxBytes ? maxBytes : maxBytes - banner);
   while (start < buf.length && (buf[start] & 0xc0) === 0x80) start++;
-  return note(start) + buf.subarray(start).toString("utf8");
+  const tail = buf.subarray(start).toString("utf8");
+  return banner >= maxBytes ? tail : note(start) + tail;
 }
 
 /** Tolerant read of a packet's `baseline_recorded`: needs a non-empty command and string content. */

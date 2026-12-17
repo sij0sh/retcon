@@ -2,7 +2,7 @@
 // Generic (harness-agnostic, extension-agnostic): pair integrity, safe pruning, per-dialect thinking
 // routing, and re-timing so the spliced tail follows the prefix on one monotonic clock.
 import { isSignedApi, type DialectKind } from "./dialects/index.ts";
-import { piRunner } from "./executor.ts";
+import { defaultReadRunner } from "./executor.ts";
 import type { WorkspaceRunner } from "./node-runner.ts";
 import { approxTokens, dropPairs, errorRetryIds, pairs, supersededIds, type Msg } from "./prune.ts";
 
@@ -347,8 +347,8 @@ function normalizeAssistants(msgs: Msg[], o: PrepareTailOptions): Msg[] {
 const normTailPath = (p: unknown) => String(p ?? "").trim().replace(/^\.\//, "");
 
 /**
- * Re-execute kept `read` pairs against live disk through `runner` (default: Pi tools in `cwd`, which
- * enforce path containment, abort and per-call timeouts), skipping any read that precedes a later
+ * Re-execute kept `read` pairs against live disk through `runner` (default: Pi tools in `cwd` when
+ * installed, else the Node runner; both enforce path containment, abort and per-call timeouts), skipping any read that precedes a later
  * `edit`/`write` to the same path (preventing time-travel leaks). Errored re-reads keep the original.
  */
 export async function refreshReads(
@@ -368,7 +368,7 @@ export async function refreshReads(
   }
   if (!refreshable.size) return { messages: msgs, changed: [] };
 
-  const runner = opts.runner ?? piRunner(opts.cwd, { commandTimeoutMs: opts.commandTimeoutMs });
+  const runner = opts.runner ?? defaultReadRunner(opts.cwd, { commandTimeoutMs: opts.commandTimeoutMs });
   const changed: string[] = [];
   const out: Msg[] = [];
   for (const m of msgs) {

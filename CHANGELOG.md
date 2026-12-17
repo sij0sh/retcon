@@ -2,6 +2,16 @@
 
 All notable changes to `@retcon/core` are documented in this file.
 
+## 0.2.3
+
+Edge-case cleanup (from `.agents/artifacts/edge-case-tweaks.md`).
+
+- Session title (`session_info` / `custom-title`): first non-empty line of `task.goal` (historic: `goal` else slice id), not a flattened multi-line brief. New `CompileRequest.title` / `HistoricCompileRequest.title` (`string | false`; `false` omits); `serve` forwards `body.title`.
+- `mergeContextPackets`: backslash paths normalized to `/`; plain-string pitfalls/invariants dedup against equivalent objects (`verified: true` / `authority: "human"`); invalid `baseline_recorded` (e.g. `{}`) no longer clobbers an earlier valid one.
+- `trimBaselineTail`: result never exceeds `maxBytes` (cap below banner size → raw tail, no banner).
+- CLI: `--baseline` on `--checkpoint` replaces its `baseline_recorded`; non-object `--baseline-recorded` JSON → `INVALID_CHECKPOINT`; `prune --timeout <ms>` (default config `commandTimeoutMs`) forwarded to `--refresh`.
+- `refreshReads` default runner: Pi tools when the optional SDK is installed, else `nodeRunner` (`prune --refresh` works without Pi again).
+
 ## 0.2.2
 
 Graph-kernel primitives (from `.agents/artifacts/tweaks.md`).

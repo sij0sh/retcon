@@ -33,7 +33,7 @@ Usage:
                   [--baseline <cmd> | --baseline-recorded <file: {command, content, exitCode?, isError?}>]
   retcon start    --cwd <dir> [same options as compile; launches the harness session via its launch spec]
   retcon historic --cwd <dir> [--slices <file> | stdin] [--slice-id <id>] [--mode auto|native|synthetic] [options]
-  retcon prune    <session.jsonl> --cwd <dir> [--out-dir <dir>] [--refresh] [--keep-paths a,b] [--json]
+  retcon prune    <session.jsonl> --cwd <dir> [--out-dir <dir>] [--refresh] [--timeout <ms>] [--keep-paths a,b] [--json]
   retcon validate [--checkpoint <file> | --slices <file> | --from-context <file>] [--cwd <dir>] [--json]
   retcon inspect  <session.jsonl> [--strict] [--json]
   retcon serve    [--port 7433] [--host 127.0.0.1] [--timeout <ms>] [--allow-remote --token <secret>]

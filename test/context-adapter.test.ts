@@ -137,3 +137,28 @@ test("baseline_recorded: trimBaselineTail keeps the UTF-8-safe tail; adapter pre
   assert.deepEqual(cp.verified_pitfalls, ["p1", "p2"]);
   assert.throws(() => mergeContextPackets([null]), (e: unknown) => isRetconError(e) && e.code === "INVALID_CONTEXT");
 });
+
+test("mergeContextPackets: backslash paths, string/object dedup parity, invalid baseline_recorded ignored", () => {
+  const m = mergeContextPackets([
+    { files: ["src\\a.ts"], pitfalls: ["foo"], invariants: ["inv"], baseline_recorded: { command: "npm test", content: "ok" } },
+    {
+      files: ["src/a.ts"],
+      pitfalls: [{ text: "foo", verified: true }],
+      invariants: [{ text: "inv", authority: "human" }, { text: "inv" }],
+      baseline_recorded: {},
+    },
+  ]);
+  assert.deepEqual(m.files, ["src/a.ts"]);
+  assert.deepEqual(m.pitfalls, ["foo"]);
+  assert.deepEqual(m.invariants, ["inv"]);
+  assert.deepEqual(m.baseline_recorded, { command: "npm test", content: "ok" });
+});
+
+test("trimBaselineTail: cap below banner size never exceeds maxBytes or splits a code point", () => {
+  const ascii = trimBaselineTail("a".repeat(100), 10);
+  assert.ok(Buffer.byteLength(ascii) <= 10);
+  assert.equal(ascii, "a".repeat(10));
+  const multi = trimBaselineTail("é".repeat(50), 9);
+  assert.ok(Buffer.byteLength(multi) <= 9);
+  assert.equal(multi, "é".repeat(4));
+});

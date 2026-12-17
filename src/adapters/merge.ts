@@ -13,8 +13,8 @@ export interface MergeContextOptions {
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const nonEmpty = (v: unknown): v is string => typeof v === "string" && Boolean(v.trim());
-/** Lexical normalize only (`./a/../b` → `b`); containment is enforced later by checkpoint validation. */
-const normPath = (p: string) => posix.normalize(p.trim());
+/** Lexical normalize only (`./a\\b/../c` → `a/c`); containment is enforced later by checkpoint validation. */
+const normPath = (p: string) => posix.normalize(p.trim().replace(/\\/g, "/"));
 
 type Interval = [start: number, end: number];
 type Pitfall = NonNullable<ContextPacket["pitfalls"]>[number];
@@ -99,14 +99,21 @@ export function mergeContextPackets(packets: unknown[], opts: MergeContextOption
       pushUnique(tree, p.repo_map.tree_paths, normPath);
     }
     for (const x of Array.isArray(p.pitfalls) ? p.pitfalls : []) {
-      const key = nonEmpty(x) ? `${x.trim()}\0` : isObj(x) && nonEmpty(x.text) ? `${x.text.trim()}\0${x.verified === false}` : undefined;
+      // Key parity with the adapter: a plain string counts as verified.
+      const key = nonEmpty(x) ? `${x.trim()}\0false` : isObj(x) && nonEmpty(x.text) ? `${x.text.trim()}\0${x.verified === false}` : undefined;
       if (key && !pitfalls.has(key)) pitfalls.set(key, x as Pitfall);
     }
     for (const x of Array.isArray(p.invariants) ? p.invariants : []) {
-      const key = nonEmpty(x) ? `${x.trim()}\0` : isObj(x) && nonEmpty(x.text) ? `${x.text.trim()}\0${String(x.authority ?? "")}` : undefined;
+      // Key parity with the adapter: a plain string or missing authority counts as human.
+      const key = nonEmpty(x)
+        ? `${x.trim()}\0human`
+        : isObj(x) && nonEmpty(x.text)
+          ? `${x.text.trim()}\0${String(x.authority ?? "human")}`
+          : undefined;
       if (key && !invariants.has(key)) invariants.set(key, x as Invariant);
     }
-    if (isObj(p.baseline_recorded)) recorded = p.baseline_recorded as unknown as BaselineRecorded;
+    const rec = p.baseline_recorded;
+    if (isObj(rec) && nonEmpty(rec.command) && typeof rec.content === "string") recorded = rec as unknown as BaselineRecorded;
     if (nonEmpty(p.baseline_cmd)) cmd = p.baseline_cmd.trim();
   });
 

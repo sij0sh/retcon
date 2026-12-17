@@ -16,7 +16,7 @@ import { DEFAULT_MAX_READ_BYTES, DEFAULT_MAX_SINGLE_FILE_BYTES, HEADER_LINES, re
 import { runHook, type PluginContext, type RetconPlugin } from "./plugins.ts";
 import { loadPiContext, piAncestryComplete } from "./pi-loader.ts";
 import { approxTokens, type Msg } from "./prune.ts";
-import { assertIntegrity, emitSession, identityWarnings, resolveTargetApi, type CompileTarget } from "./session.ts";
+import { assertIntegrity, emitSession, identityWarnings, resolveTargetApi, resolveTitle, type CompileTarget } from "./session.ts";
 import { prepareTail, rebaseMessages, type TailReport } from "./splice.ts";
 import {
   type AsOfBasis,
@@ -155,6 +155,8 @@ export interface HistoricCompileRequest {
   signal?: AbortSignal;
   commandTimeoutMs?: number;
   plugins?: RetconPlugin[];
+  /** Session display label; defaults to the first line of `goal` (else slice id). `false` omits it. */
+  title?: string | false;
 }
 
 export interface HistoricCompileResult {
@@ -307,7 +309,7 @@ export async function compileHistoricSlice(req: HistoricCompileRequest): Promise
     ctx: {
       cwd: req.cwd, provider, model, thinking, startMs,
       parentSession: piFile, register: req.register,
-      title: (req.goal ?? slice.slice_id).slice(0, 120),
+      title: resolveTitle(req.title, req.goal ?? slice.slice_id),
     },
   });
 

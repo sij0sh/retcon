@@ -77,6 +77,19 @@ export interface CompileRequest {
   /** Per-tool-call timeout in ms (default 60_000). */
   commandTimeoutMs?: number;
   plugins?: RetconPlugin[];
+  /** Session display label; defaults to the first line of `checkpoint.task.goal`. `false` omits it. */
+  title?: string | false;
+}
+
+/** First non-empty line, capped at 120 chars, for session labels (`session_info` / `custom-title`). */
+function firstLineTitle(text: string): string | undefined {
+  const line = text.split(/\r?\n/).map((l) => l.trim()).find(Boolean);
+  return line ? line.slice(0, 120) : undefined;
+}
+
+export function resolveTitle(opt: string | false | undefined, fallback: string): string | undefined {
+  if (opt === false) return undefined;
+  return firstLineTitle(typeof opt === "string" ? opt : fallback);
 }
 
 export interface CompileResult {
@@ -364,7 +377,7 @@ export async function compileSession(req: CompileRequest): Promise<CompileResult
     ctx: {
       cwd: req.cwd, provider, model, thinking, prefixProvider, prefixModel, prefixThinking,
       startMs, parentSession: req.parentSession, register: req.register,
-      title: cp.task.goal.slice(0, 120), gitBranch: repo.branch || undefined,
+      title: resolveTitle(req.title, cp.task.goal), gitBranch: repo.branch || undefined,
     },
   });
 
