@@ -9,15 +9,14 @@ import {
   compileHistoricSlice,
   compileSession,
   createRetconServer,
-  defaultCallId,
-  DIALECTS,
   inferApiFor,
-  isPlaintextApi,
-  isSignedApi,
   resolveDialect,
   signatureIntegrity,
   type Msg,
+  type RetconPlugin,
 } from "../src/index.ts";
+import { defaultCallId } from "../src/executor.ts";
+import { DIALECTS, isPlaintextApi, isSignedApi } from "../src/dialects/index.ts";
 import { minimalCheckpoint, piMessages, withEnv, withTempDir } from "./helpers.ts";
 
 const makeResponsesTail = (opts: { omitApi?: boolean } = {}): Msg[] => {
@@ -270,7 +269,7 @@ test("compileHistoricSlice infers api=openai-responses from Pi recording in both
   });
 });
 
-test("serve.ts threads x-retcon-api and returns 400 on contradictory dialect/api", async () => {
+test("serve threads target.api and returns 400 on contradictory dialect/api", async () => {
   await withTempDir("retcon-serve-sig-", async (dir) => {
     const server = createRetconServer();
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -278,32 +277,24 @@ test("serve.ts threads x-retcon-api and returns 400 on contradictory dialect/api
     try {
       const ok = await fetch(`http://127.0.0.1:${port}/v1/compile`, {
         method: "POST",
-        headers: {
-          "content-type": "application/json",
-          accept: "application/x-ndjson",
-          "x-retcon-cwd": dir,
-          "x-retcon-api": "openai-responses",
-          "x-retcon-provider": "meta",
-          "x-retcon-model": "muse-ember-1.1",
-          "x-retcon-thinking": "low",
-        },
-        body: JSON.stringify(minimalCheckpoint()),
+        headers: { "content-type": "application/json", accept: "application/x-ndjson" },
+        body: JSON.stringify({
+          cwd: dir,
+          checkpoint: minimalCheckpoint(),
+          target: { api: "openai-responses", provider: "meta", model: "muse-ember-1.1", thinking: "low" },
+        }),
       });
       assert.equal(ok.status, 200);
       assert.deepEqual(signatureIntegrity(parseEmittedMessages(await ok.text())), []);
 
       const bad = await fetch(`http://127.0.0.1:${port}/v1/compile`, {
         method: "POST",
-        headers: {
-          "content-type": "application/json",
-          "x-retcon-cwd": dir,
-          "x-retcon-api": "openai-responses",
-          "x-retcon-dialect": "deepseek",
-          "x-retcon-provider": "meta",
-          "x-retcon-model": "muse-ember-1.1",
-          "x-retcon-thinking": "low",
-        },
-        body: JSON.stringify(minimalCheckpoint()),
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          cwd: dir,
+          checkpoint: minimalCheckpoint(),
+          target: { api: "openai-responses", dialect: "deepseek", provider: "meta", model: "muse-ember-1.1", thinking: "low" },
+        }),
       });
       assert.equal(bad.status, 400);
     } finally {
@@ -428,5 +419,76 @@ test("compileSession warnings: thinking=off, thinkingless prefix, Gemini signed,
       });
       assert.equal(external.warnings.some((w) => w.includes("verified_invariants overlaps")), false);
     }
+  });
+});
+
+test("consumer surface: pi-graft/skill-lab/WoT names stay exported; pi-graft-shaped compile works without prompt_style", async () => {
+  const lib = await import("../src/index.ts");
+  const consumed = [
+    // pi-graft
+    "compileSession", "approxTokens", "gitState", "inferApiFor", "tailRounds", "isBinaryFile",
+    // skill-lab
+    "apiFor", "executeSteps", "pairIntegrity", "resolveDialect", "signatureIntegrity", "loadPiMessages", "loadPiContext",
+    "prepareTail", "writeForkedSession",
+    // WoT bench, remember-bench (dist/manifest.js)
+    "piRunner", "validateCheckpoint",
+  ];
+  for (const name of consumed) assert.equal(typeof (lib as Record<string, unknown>)[name], "function", name);
+  for (const internal of ["compileCheckpoint", "renderTurn1", "runHook", "defaultCallId", "refreshTailReads", "loadPiContextAt"]) {
+    assert.equal(internal in lib, false, internal);
+  }
+
+  await withTempDir("retcon-consumer-", async (dir) => {
+    mkdirSync(join(dir, "src"), { recursive: true });
+    writeFileSync(join(dir, "src", "a.ts"), "export const a = 1;\n");
+    const checkpoint = {
+      schema_version: 2 as const,
+      task: { goal: "Brief: continue." },
+      recommended_thinking: "low" as const,
+      files: ["src/a.ts"],
+      closing_anchor: { say: "Context refreshed from session lineage." },
+      options: { maxReadBytes: 24_000, maxSingleFileBytes: 12_000 },
+    };
+    // pi-graft <=0.3.1 also sends options.prompt_style "plain"; 0.2.0 rejects it (drop it before upgrading).
+    assert.throws(
+      () => lib.validateCheckpoint({ ...checkpoint, options: { ...checkpoint.options, prompt_style: "plain" } }),
+      /options\.prompt_style: unknown field/,
+    );
+    const runs: string[] = [];
+    const replay: RetconPlugin = {
+      name: "pi-graft-critical-tools",
+      steps: (steps, ctx) => [
+        ...steps.slice(0, -1),
+        {
+          ...(ctx.thinking !== "off" ? { think: "Recalling." } : {}),
+          calls: [{ tool: "grep", args: { pattern: "a" }, recorded: { content: "src/a.ts:1", isError: false } }],
+          expectError: true,
+        },
+        ...steps.slice(-1),
+      ],
+    };
+    const tail: Msg[] = [
+      { role: "user", content: [{ type: "text", text: "check a" }], timestamp: 1 },
+      {
+        role: "assistant", api: "openai-completions", provider: "deepseek", model: "deepseek-v4-flash", stopReason: "toolUse", timestamp: 2,
+        content: [{ type: "toolCall", id: "call_r", name: "read", arguments: { path: "src/a.ts" } }],
+      },
+      { role: "toolResult", toolCallId: "call_r", toolName: "read", content: [{ type: "text", text: "stale" }], isError: false, timestamp: 3 },
+      { role: "assistant", api: "openai-completions", provider: "deepseek", model: "deepseek-v4-flash", stopReason: "stop", timestamp: 4, content: [{ type: "text", text: "ok" }] },
+    ];
+    const compiled = await lib.compileSession({
+      cwd: dir, checkpoint, format: "jsonl", tail, tailPrune: true, maxTailTokens: 5_000, refreshTailReads: true,
+      includeGitDiff: false, parentSession: "/parent.jsonl", plugins: [replay],
+      runner: { execute: async (c) => (runs.push(c.tool), { content: [{ type: "text", text: `fresh ${c.tool}` }], isError: false }) },
+      target: { harness: "pi", provider: "deepseek", model: "deepseek-v4-flash", thinking: "low" },
+    });
+    assert.equal(compiled.apiSource, "tail");
+    assert.equal(compiled.dialect, "plaintext_inject");
+    assert.deepEqual(runs, ["read", "read"], "prefix read + tail refresh via the caller's runner; recorded grep never executes");
+    const msgs = piMessages(compiled.jsonl ?? "");
+    assert.ok(msgs.some((m) => m.role === "toolResult" && m.toolName === "grep" && m.content[0].text === "src/a.ts:1"));
+    assert.equal(msgs.filter((m) => m.role === "toolResult" && m.content[0].text === "stale").length, 0);
+    assert.equal(compiled.tailMessages, 4);
+    assert.ok(compiled.approxTokens > 0 && compiled.messageCount === msgs.length && compiled.files.includes("src/a.ts"));
   });
 });

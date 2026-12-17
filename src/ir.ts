@@ -123,7 +123,7 @@ const symbolLinePath = (line: string): string => line.split(":")[0]?.trim() ?? "
  * a primer, partial slices, omitted files, or downgraded header reads — then an exact post-budget
  * read manifest and any remaining symbol-map/primer sections are appended in own voice.
  */
-export function renderClosingAnchor(
+function renderClosingAnchor(
   cp: CuratedCheckpoint,
   opts?: { selected?: FileSlice[]; omitted?: string[]; downgraded?: string[] },
 ): { think?: string; say: string } {

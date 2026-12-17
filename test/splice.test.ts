@@ -5,19 +5,17 @@ import test from "node:test";
 import { approxTokens } from "../src/prune.ts";
 import {
   compileSession,
-  compileSteps,
-  editedPaths,
-  lastThought,
   pairIntegrity,
   prepareTail,
-  rebaseMessages,
-  refreshTailReads,
+  refreshReads,
   signatureIntegrity,
   tailRounds,
   type CuratedCheckpoint,
   type Msg,
   type RetconPlugin,
 } from "../src/index.ts";
+import { compileSteps } from "../src/ir.ts";
+import { editedPaths, lastThought, rebaseMessages } from "../src/splice.ts";
 import { FIXTURE, tmpDir } from "./helpers.ts";
 
 const tmp = (p = "retcon-splice-") => tmpDir(p);
@@ -304,7 +302,7 @@ test("splice: maxTailTokens drops oldest rounds, bridges single-round overflow, 
   }
 });
 
-test("splice: refreshTailReads refreshes unedited reads and skips reads before a tail edit", async () => {
+test("splice: refreshReads refreshes unedited reads and skips reads before a later edit", async () => {
   const raw: Msg[] = [
     user("check both"),
     ...call("read", { path: "src/money.js" }),
@@ -313,7 +311,7 @@ test("splice: refreshTailReads refreshes unedited reads and skips reads before a
     done("done"),
   ];
   const refreshedPaths: string[] = [];
-  const res = await refreshTailReads(raw, {
+  const res = await refreshReads(raw, {
     cwd: FIXTURE,
     runner: {
       async execute(c) {

@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { lookupPiModelApi, type ApiSource } from "./config.ts";
 import { DEFAULT_MODEL, DEFAULT_PROVIDER, DEFAULT_THINKING } from "./defaults.ts";
 import { apiFor, modelHints, resolveDialect, type DialectKind } from "./dialects/index.ts";
-import { resolveEmitter, type Harness, type LaunchSpec } from "./emitters/index.ts";
+import { resolveEmitter, type EmitContext, type Harness, type LaunchSpec } from "./emitters/index.ts";
 import { RetconError } from "./errors.ts";
 import { executeSteps, piRunner } from "./executor.ts";
 import { compileSteps, findGoalOverlappingInvariants, gitState, renderTurn1 } from "./ir.ts";
@@ -26,7 +26,7 @@ import {
 import { nodeRunner, type WorkspaceRunner } from "./node-runner.ts";
 import { runHook, type PluginContext, type RetconPlugin } from "./plugins.ts";
 import { approxTokens, type Msg } from "./prune.ts";
-import { editedPaths, inferApiFor, pairIntegrity, prepareTail, rebaseMessages, refreshTailReads, signatureIntegrity, type TailReport } from "./splice.ts";
+import { editedPaths, inferApiFor, pairIntegrity, prepareTail, rebaseMessages, refreshReads, signatureIntegrity, type TailReport } from "./splice.ts";
 
 export interface CompileTarget {
   harness?: Harness;
@@ -145,6 +145,93 @@ export function continuePromptFor(o: {
 
 const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
 
+/**
+ * Target `api` shared with historic compiles. Precedence: explicit > inferred from the recorded
+ * conversation (`tail` / `recording`) > harness default > Pi models registry > provider/model heuristic.
+ */
+export function resolveTargetApi(
+  t: CompileTarget,
+  o: { harness: Harness; provider: string; model: string; recorded?: Msg[]; recordedSource: "tail" | "recording" },
+  warnings: string[],
+): { api: string; apiSource: ApiSource } {
+  const { harness, provider, model } = o;
+  const inferredApi = !t.api && o.recorded?.length ? inferApiFor(o.recorded, provider, model) : undefined;
+  // Claude Code transcripts are Anthropic-shaped regardless of provider/model defaults.
+  const harnessApi = !t.api && !inferredApi && harness === "claude-code" ? "anthropic-messages" : undefined;
+  const piModelApi = !t.api && !inferredApi && !harnessApi && harness === "pi" ? lookupPiModelApi(provider, model) : undefined;
+  const heuristicApi = apiFor(provider, model);
+  const api = t.api?.trim() || inferredApi || harnessApi || piModelApi || heuristicApi;
+  const apiSource: ApiSource = t.api?.trim()
+    ? "explicit"
+    : inferredApi
+      ? o.recordedSource
+      : harnessApi
+        ? "harness-default"
+        : piModelApi
+          ? "pi-models"
+          : "heuristic";
+  if (inferredApi && inferredApi !== heuristicApi) {
+    warnings.push(`target.api omitted; inferred api=${inferredApi} from ${o.recordedSource} for ${provider}/${model} (heuristic was ${heuristicApi})`);
+  }
+  return { api, apiSource };
+}
+
+/** Identity hazards shared with historic compiles (always-on reasoning; unsigned Gemini tool calls). */
+export function identityWarnings(o: { provider: string; model: string; thinking: ThinkingLevel; shapeKind: DialectKind; shapeApi: string }): string[] {
+  const out: string[] = [];
+  if (o.thinking === "off" && modelHints(o.provider, o.model).alwaysOnThinking) {
+    out.push(`thinking=off requested for ${o.provider}/${o.model}, which requires reasoning enabled; the provider may reject or coerce it`);
+  }
+  if (o.shapeKind === "signed_boundary" && /^google-/i.test(o.shapeApi)) {
+    out.push("synthetic tool calls carry no Gemini thoughtSignature; first live turn may fail on Gemini 3+");
+  }
+  return out;
+}
+
+/** Final gate before emit: whole tool pairs and api-compatible thinking signatures. */
+export function assertIntegrity(messages: Msg[]): void {
+  const integ = pairIntegrity(messages);
+  if (integ.orphanedResults.length || integ.danglingCalls.length) {
+    throw new RetconError(
+      "INTEGRITY_ERROR",
+      `pair integrity: orphaned results [${integ.orphanedResults.join(",")}], dangling calls [${integ.danglingCalls.join(",")}]`,
+    );
+  }
+  const sigIssues = signatureIntegrity(messages, { requireSignature: true });
+  if (sigIssues.length) {
+    throw new RetconError(
+      "INTEGRITY_ERROR",
+      `signature integrity: ${sigIssues.map((x) => `msg[${x.index}] ${x.api}: ${x.reason}`).join("; ")}`,
+    );
+  }
+}
+
+/** Emit through the harness emitter; a temp `outDir` is removed again for unregistered "jsonl" output. */
+export async function emitSession(
+  harness: string | undefined,
+  messages: Msg[],
+  o: { outDir?: string; format: "file" | "jsonl"; tmpPrefix: string; ctx: Omit<EmitContext, "outDir"> },
+) {
+  const emitter = resolveEmitter(harness);
+  const temp = !o.outDir;
+  const outDir = o.outDir ?? mkdtempSync(join(tmpdir(), o.tmpPrefix));
+  const emitted = await emitter.emit(messages, { ...o.ctx, outDir });
+  const dropFiles = temp && o.format === "jsonl" && !emitted.registered;
+  if (dropFiles) rmSync(outDir, { recursive: true, force: true });
+  return {
+    harness: emitter.harness,
+    fields: {
+      ...(dropFiles ? {} : { path: emitted.path, fork: emitted.fork, source: emitted.source }),
+      ...(o.format === "jsonl" ? { jsonl: emitted.jsonl } : {}),
+      ...(emitted.sessionId ? { sessionId: emitted.sessionId } : {}),
+      ...(emitted.registered !== undefined ? { registered: emitted.registered } : {}),
+      ...(emitted.launch ? { launch: emitted.launch } : {}),
+    },
+    // Stable across efforts/dialects: only the real tool payload, never ids, timestamps or details.
+    payloadSha256: sha256(messages.filter((m) => m.role === "toolResult").map((m) => JSON.stringify(m.content)).join("\n")),
+  };
+}
+
 /** File planning shared by `compileSession` and the CLI `--dry-run` preview, so the two cannot drift. */
 export function planCompileFiles(
   cwd: string,
@@ -181,24 +268,7 @@ export async function compileSession(req: CompileRequest): Promise<CompileResult
 
   const warnings: string[] = [];
   const harness = t.harness ?? "pi";
-  const inferredApi = !t.api && req.tail?.length ? inferApiFor(req.tail, provider, model) : undefined;
-  // Claude Code transcripts are Anthropic-shaped regardless of provider/model defaults.
-  const harnessApi = !t.api && !inferredApi && harness === "claude-code" ? "anthropic-messages" : undefined;
-  const piModelApi = !t.api && !inferredApi && !harnessApi && harness === "pi" ? lookupPiModelApi(provider, model) : undefined;
-  const heuristicApi = apiFor(provider, model);
-  const api = t.api?.trim() || inferredApi || harnessApi || piModelApi || heuristicApi;
-  const apiSource: ApiSource = t.api?.trim()
-    ? "explicit"
-    : inferredApi
-      ? "tail"
-      : harnessApi
-        ? "harness-default"
-        : piModelApi
-          ? "pi-models"
-          : "heuristic";
-  if (inferredApi && inferredApi !== heuristicApi) {
-    warnings.push(`target.api omitted; inferred api=${inferredApi} from tail for ${provider}/${model} (heuristic was ${heuristicApi})`);
-  }
+  const { api, apiSource } = resolveTargetApi(t, { harness, provider, model, recorded: req.tail, recordedSource: "tail" }, warnings);
   const samePrefixIdentity = prefixProvider === provider && prefixModel === model;
   const prefixPiApi =
     !t.prefixApi && !samePrefixIdentity && harness === "pi" ? lookupPiModelApi(prefixProvider, prefixModel) : undefined;
@@ -218,16 +288,10 @@ export async function compileSession(req: CompileRequest): Promise<CompileResult
   const ctx: PluginContext = { cwd: req.cwd, api, provider, model, thinking, dialect: dialect.kind };
   if (req.plugins?.length) cp = validateCheckpoint(await runHook(req.plugins, "checkpoint", cp, ctx));
 
-  const hints = modelHints(provider, model);
-  if (thinking === "off" && hints.alwaysOnThinking) {
-    warnings.push(`thinking=off requested for ${provider}/${model}, which requires reasoning enabled; the provider may reject or coerce it`);
-  }
+  warnings.push(...identityWarnings({ provider, model, thinking, shapeKind: prefixDialect.kind, shapeApi: prefixApi }));
   // momentum-s0: a thinkingless prefix + "[Earlier turns ran without reasoning…]" note stalled DeepSeek (0 edits in 30 min).
-  if (prefixThinking === "off" && thinking !== "off" && dialect.kind === "plaintext_inject" && hints.warnThinkinglessPrefix) {
+  if (prefixThinking === "off" && thinking !== "off" && dialect.kind === "plaintext_inject" && modelHints(provider, model).warnThinkinglessPrefix) {
     warnings.push("prefixThinking=off on a plaintext_inject dialect: known to cause post-fork over-deliberation; prefer the live thinking level");
-  }
-  if (prefixDialect.kind === "signed_boundary" && /^google-/i.test(prefixApi)) {
-    warnings.push("synthetic tool calls carry no Gemini thoughtSignature; first live turn may fail on Gemini 3+");
   }
 
   // 0. Tail: prepared first so the prefix can skip files the tail itself changes.
@@ -283,7 +347,7 @@ export async function compileSession(req: CompileRequest): Promise<CompileResult
   const turns = await executeSteps(steps, runner, { signal: req.signal });
   const tailMessages =
     tail && req.refreshTailReads && tail.messages.length
-      ? (await refreshTailReads(tail.messages, { cwd: req.cwd, runner, signal: req.signal, commandTimeoutMs: req.commandTimeoutMs })).messages
+      ? (await refreshReads(tail.messages, { cwd: req.cwd, runner, signal: req.signal, commandTimeoutMs: req.commandTimeoutMs })).messages
       : (tail?.messages ?? []);
 
   // 3. Dialect (+ splice)
@@ -292,51 +356,24 @@ export async function compileSession(req: CompileRequest): Promise<CompileResult
   });
   const spliced = tailMessages.length ? rebaseMessages(tailMessages, prefix.at(-1)?.timestamp ?? startMs) : [];
   const messages = await runHook(req.plugins, "messages", [...prefix, ...spliced], ctx);
-  const integ = pairIntegrity(messages);
-  if (integ.orphanedResults.length || integ.danglingCalls.length) {
-    throw new RetconError(
-      "INTEGRITY_ERROR",
-      `pair integrity: orphaned results [${integ.orphanedResults.join(",")}], dangling calls [${integ.danglingCalls.join(",")}]`,
-    );
-  }
-  const sigIssues = signatureIntegrity(messages, { requireSignature: true });
-  if (sigIssues.length) {
-    throw new RetconError(
-      "INTEGRITY_ERROR",
-      `signature integrity: ${sigIssues.map((x) => `msg[${x.index}] ${x.api}: ${x.reason}`).join("; ")}`,
-    );
-  }
+  assertIntegrity(messages);
 
   // 4. Emit
-  const emitter = resolveEmitter(t.harness);
-  const temp = !req.outDir;
-  const outDir = req.outDir ?? mkdtempSync(join(tmpdir(), "retcon-"));
-  const emitted = await emitter.emit(messages, {
-    cwd: req.cwd, outDir, provider, model, thinking, prefixProvider, prefixModel, prefixThinking,
-    startMs, parentSession: req.parentSession, register: req.register,
-    title: cp.task.goal.slice(0, 120), gitBranch: repo.branch || undefined,
+  const emitted = await emitSession(t.harness, messages, {
+    outDir: req.outDir, format, tmpPrefix: "retcon-",
+    ctx: {
+      cwd: req.cwd, provider, model, thinking, prefixProvider, prefixModel, prefixThinking,
+      startMs, parentSession: req.parentSession, register: req.register,
+      title: cp.task.goal.slice(0, 120), gitBranch: repo.branch || undefined,
+    },
   });
-  const dropFiles = temp && format === "jsonl" && !emitted.registered;
-  if (dropFiles) rmSync(outDir, { recursive: true, force: true });
-
-  // Stable across efforts/dialects: only the real tool payload, never ids, timestamps or details.
-  const payloadSha256 = sha256(
-    messages
-      .filter((m) => m.role === "toolResult")
-      .map((m) => JSON.stringify(m.content))
-      .join("\n"),
-  );
 
   return {
-    harness: emitter.harness,
+    harness: emitted.harness,
     dialect: dialect.kind,
     api,
     apiSource,
-    ...(dropFiles ? {} : { path: emitted.path, fork: emitted.fork, source: emitted.source }),
-    ...(format === "jsonl" ? { jsonl: emitted.jsonl } : {}),
-    ...(emitted.sessionId ? { sessionId: emitted.sessionId } : {}),
-    ...(emitted.registered !== undefined ? { registered: emitted.registered } : {}),
-    ...(emitted.launch ? { launch: emitted.launch } : {}),
+    ...emitted.fields,
     thinking,
     files: [...new Set(selected.map((f) => f.path))],
     fileSlices: selected,
@@ -350,7 +387,7 @@ export async function compileSession(req: CompileRequest): Promise<CompileResult
     gitRepo: repo.repo,
     turn1Chars: turn1.length,
     turn1Sha256: sha256(turn1),
-    payloadSha256,
+    payloadSha256: emitted.payloadSha256,
     tailMessages: spliced.length,
     ...(tail ? { tailReport: tail.report } : {}),
     tailEdited,

@@ -90,7 +90,7 @@ export function inferApiFor(msgs: Msg[], provider?: string, model?: string): str
 }
 
 /** Split into rounds; a round starts at each user message. Messages before the first user message are dropped. */
-export function rounds(msgs: Msg[]): Msg[][] {
+function rounds(msgs: Msg[]): Msg[][] {
   const out: Msg[][] = [];
   for (const m of msgs) {
     if (m.role === "user") out.push([m]);
@@ -347,10 +347,11 @@ function normalizeAssistants(msgs: Msg[], o: PrepareTailOptions): Msg[] {
 const normTailPath = (p: unknown) => String(p ?? "").trim().replace(/^\.\//, "");
 
 /**
- * Re-execute kept `read` pairs in a tail against live disk, skipping any read that precedes a
- * later `edit`/`write` to the same path inside the tail (preventing time-travel leaks).
+ * Re-execute kept `read` pairs against live disk through `runner` (default: Pi tools in `cwd`, which
+ * enforce path containment, abort and per-call timeouts), skipping any read that precedes a later
+ * `edit`/`write` to the same path (preventing time-travel leaks). Errored re-reads keep the original.
  */
-export async function refreshTailReads(
+export async function refreshReads(
   msgs: Msg[],
   opts: { cwd: string; runner?: WorkspaceRunner; signal?: AbortSignal; commandTimeoutMs?: number },
 ): Promise<{ messages: Msg[]; changed: string[] }> {

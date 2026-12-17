@@ -11,12 +11,12 @@ import {
   historicPrompt,
   loadPiContext,
   loadPiMessages,
-  piAncestryComplete,
   validateHistoricSliceSet,
   type HistoricSlice,
   type HistoricSliceSet,
   type Msg,
 } from "../src/index.ts";
+import { piAncestryComplete } from "../src/pi-loader.ts";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const SCHEMAS = join(ROOT, "schemas");

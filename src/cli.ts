@@ -1,24 +1,24 @@
 #!/usr/bin/env node
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import type { ParseArgsOptionsConfig } from "node:util";
-import { contextToCheckpoint } from "./adapters/context.ts";
 import {
+  outDirFrom,
   parseSubcommand,
   posInt,
-  readJsonInput,
+  resolveCheckpointInput,
   runHistoric,
   runInspect,
   runPrune,
   runValidate,
   TARGET_OPTS,
+  targetFrom,
 } from "./cli-commands.ts";
-import { loadRetconConfig, type ResolvedRetconConfig } from "./config.ts";
+import { loadRetconConfig } from "./config.ts";
 import { isRetconError, RetconError } from "./errors.ts";
 import { compileSteps, gitState } from "./ir.ts";
-import { type CuratedCheckpoint, type ThinkingLevel, validateCheckpoint } from "./manifest.ts";
+import type { ThinkingLevel } from "./manifest.ts";
 import { loadPiMessages } from "./pi-loader.ts";
 import { createRetconServer } from "./serve.ts";
 import { compileSession, planCompileFiles, resolvePrefixThinking } from "./session.ts";
@@ -65,54 +65,6 @@ const COMPILE_OPTS: ParseArgsOptionsConfig = {
   "print-cmd": { type: "boolean", default: false },
   "dry-run": { type: "boolean", default: false },
 };
-
-function resolveCheckpointInput(v: Record<string, any>, cfg: ResolvedRetconConfig): CuratedCheckpoint {
-  const budget = posInt(v.budget, "budget");
-  const single = posInt(v["max-single-file-bytes"], "max-single-file-bytes");
-  const files = (v.files ?? "")
-    .split(",")
-    .map((s: string) => s.trim())
-    .filter(Boolean);
-
-  if (v["from-context"] !== undefined) {
-    if (v["from-context"] === "-" && process.stdin.isTTY) {
-      throw new RetconError("INVALID_INPUT", "--from-context - requires JSON on stdin");
-    }
-    return contextToCheckpoint(readJsonInput(v["from-context"], "--from-context"), {
-      goal: v.goal,
-      files,
-      baseline: v.baseline,
-      thinking: (v.thinking as ThinkingLevel | undefined) ?? cfg.thinking,
-      maxReadBytes: budget ?? cfg.maxReadBytes,
-      maxSingleFileBytes: single ?? cfg.maxSingleFileBytes,
-    });
-  }
-
-  if (v.checkpoint || (!process.stdin.isTTY && !v.goal)) {
-    const cp = validateCheckpoint(readJsonInput(v.checkpoint, "checkpoint"));
-    const mergedOpts = {
-      ...cp.options,
-      ...(budget ? { maxReadBytes: budget } : {}),
-      ...(single ? { maxSingleFileBytes: single } : {}),
-    };
-    return budget || single ? validateCheckpoint({ ...cp, options: mergedOpts }) : cp;
-  }
-
-  if (!v.goal) {
-    throw new RetconError(
-      "INVALID_INPUT",
-      "Supply --checkpoint <file>, --from-context <file|->, stdin JSON, or --goal <text>",
-    );
-  }
-  return contextToCheckpoint(
-    { goal: v.goal, files, ...(v.baseline ? { baseline_cmd: v.baseline } : {}) },
-    {
-      thinking: (v.thinking as ThinkingLevel | undefined) ?? cfg.thinking,
-      maxReadBytes: budget ?? cfg.maxReadBytes,
-      maxSingleFileBytes: single ?? cfg.maxSingleFileBytes,
-    },
-  );
-}
 
 async function main() {
   const argv = process.argv.slice(2);
@@ -184,11 +136,7 @@ async function main() {
     if (tail && roundsN) tail = tailRounds(tail, roundsN);
 
     const stdout = Boolean(v.stdout);
-    const outDir = v["out-dir"]
-      ? resolve(String(v["out-dir"]))
-      : stdout
-        ? undefined
-        : mkdtempSync(join(tmpdir(), "retcon-"));
+    const outDir = outDirFrom(v);
     const result = await compileSession({
       cwd,
       checkpoint,
@@ -203,12 +151,8 @@ async function main() {
       parentSession: v["parent-session"] ? resolve(String(v["parent-session"])) : undefined,
       register: Boolean(v.register),
       target: {
-        harness: (v.harness as any) ?? cfg.harness,
-        api: (v.api as string | undefined) ?? cfg.api,
-        provider: (v.provider as string | undefined) ?? cfg.provider,
-        model: (v.model as string | undefined) ?? cfg.model,
-        thinking: (v.thinking as ThinkingLevel | undefined) ?? undefined,
-        dialect: (v.dialect as string | undefined) ?? cfg.dialect,
+        ...targetFrom(v, cfg),
+        thinking: v.thinking as ThinkingLevel | undefined,
         prefixThinking: v["prefix-thinking"] as ThinkingLevel | undefined,
         prefixApi: v["prefix-api"] as string | undefined,
         prefixProvider: v["prefix-provider"] as string | undefined,
@@ -238,7 +182,7 @@ async function main() {
   if (cmd === "validate") return runValidate(rest, cfg, USAGE);
   if (cmd === "inspect") return runInspect(rest, USAGE);
   if (cmd === "historic") return await runHistoric(rest, cfg, USAGE);
-  if (cmd === "prune") return await runPrune(rest, USAGE);
+  if (cmd === "prune") return await runPrune(rest, cfg, USAGE);
 
   throw new RetconError("INVALID_INPUT", `Unknown command: ${cmd}\n\n${USAGE}`);
 }

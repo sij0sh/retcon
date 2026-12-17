@@ -3,14 +3,12 @@
 //  - native (Pi recording present + end_entry_id): Pi's own model context at `end_entry_id` (compaction-aware).
 //  - synthetic: Turn 1 framing (+ summary/skeleton/passages), `files_at_x` read via git/snapshots as of
 //    `as_of.sha`, then the Pi span (if a Pi recording exists) trimmed to `maxTokens`.
-import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { lookupPiModelApi, type ApiSource } from "./config.ts";
+import type { ApiSource } from "./config.ts";
 import { DEFAULT_MODEL, DEFAULT_PROVIDER, DEFAULT_THINKING } from "./defaults.ts";
-import { apiFor, modelHints, resolveDialect, type DialectKind } from "./dialects/index.ts";
-import { resolveEmitter, type Harness, type LaunchSpec } from "./emitters/index.ts";
+import { resolveDialect, type DialectKind } from "./dialects/index.ts";
+import type { Harness, LaunchSpec } from "./emitters/index.ts";
 import { RetconError } from "./errors.ts";
 import { executeSteps, gitSnapshotRunner, historicText, type GitSnapshotOptions } from "./executor.ts";
 import type { Call, Step } from "./ir.ts";
@@ -18,13 +16,11 @@ import { DEFAULT_MAX_READ_BYTES, DEFAULT_MAX_SINGLE_FILE_BYTES, HEADER_LINES, re
 import { runHook, type PluginContext, type RetconPlugin } from "./plugins.ts";
 import { loadPiContext, piAncestryComplete } from "./pi-loader.ts";
 import { approxTokens, type Msg } from "./prune.ts";
-import type { CompileTarget } from "./session.ts";
-import { inferApiFor, pairIntegrity, prepareTail, rebaseMessages, signatureIntegrity, type TailReport } from "./splice.ts";
+import { assertIntegrity, emitSession, identityWarnings, resolveTargetApi, type CompileTarget } from "./session.ts";
+import { prepareTail, rebaseMessages, type TailReport } from "./splice.ts";
 import {
   type AsOfBasis,
-  type HistoricPassage,
   type HistoricSlice,
-  type HistoricSliceSet,
   resolveSlice,
   type SliceEndKind,
   validateHistoricSliceSet,
@@ -32,7 +28,7 @@ import {
 
 // ---------------------------------------------------------------- frozen file selection
 
-export interface SelectHistoricFilesResult {
+interface SelectHistoricFilesResult {
   selected: FileSlice[];
   omitted: string[];
   downgraded: string[];
@@ -40,7 +36,7 @@ export interface SelectHistoricFilesResult {
 }
 
 /** `selectFiles()` against the frozen tree (snapshots, then `git show <sha>:<path>`), never live disk. */
-export function selectHistoricFiles(
+function selectHistoricFiles(
   o: GitSnapshotOptions,
   files: string[],
   maxBytes = DEFAULT_MAX_READ_BYTES,
@@ -85,13 +81,13 @@ export function selectHistoricFiles(
 const short = (sha: string | null | undefined) => (sha ? sha.slice(0, 12) : null);
 
 /** Files dirty at X whose exact text is not in `file_snapshots` (reads show the anchor commit instead). */
-export function unsnapshotted(slice: HistoricSlice): string[] {
+function unsnapshotted(slice: HistoricSlice): string[] {
   const snaps = slice.file_snapshots ?? {};
   return (slice.as_of?.dirty_paths ?? []).filter((p) => snaps[p] === undefined);
 }
 
 /** Closing assistant text: what point in time is loaded, and how trustworthy the file state is. */
-export function historicClosing(raw: HistoricSlice): string {
+function historicClosing(raw: HistoricSlice): string {
   const slice = resolveSlice(raw);
   const when = slice.end_timestamp ?? "an unknown time";
   const anchor = slice.as_of.sha
@@ -194,7 +190,6 @@ export interface HistoricCompileResult {
 }
 
 const DEFAULT_SPAN_TOKENS = 40_000;
-const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
 
 /** Pi recording on disk for this slice (the precondition for native mode and span splicing). */
 function piRecording(slice: HistoricSlice): string | undefined {
@@ -225,36 +220,17 @@ export async function compileHistoricSlice(req: HistoricCompileRequest): Promise
       : !piFile
         ? "end_entry_id ancestry incomplete in recording"
         : "native_branch_eligible is false";
-    throw new Error(`${slice.slice_id}: not native-eligible (harness ${slice.harness}; ${why})`);
+    throw new RetconError("INVALID_INPUT", `${slice.slice_id}: not native-eligible (harness ${slice.harness}; ${why})`);
   }
   const mode: "native" | "synthetic" = requested === "synthetic" || !canNative ? "synthetic" : "native";
 
   const harness = t.harness ?? "pi";
   const recordedContext = piFile ? loadPiContext(piFile, endId) : undefined;
-  const inferredApi = !t.api && recordedContext?.length ? inferApiFor(recordedContext, provider, model) : undefined;
-  const harnessApi = !t.api && !inferredApi && harness === "claude-code" ? "anthropic-messages" : undefined;
-  const piModelApi = !t.api && !inferredApi && !harnessApi && harness === "pi" ? lookupPiModelApi(provider, model) : undefined;
-  const heuristicApi = apiFor(provider, model);
-  const api = t.api?.trim() || inferredApi || harnessApi || piModelApi || heuristicApi;
-  const apiSource: ApiSource = t.api?.trim()
-    ? "explicit"
-    : inferredApi
-      ? "recording"
-      : harnessApi
-        ? "harness-default"
-        : piModelApi
-          ? "pi-models"
-          : "heuristic";
-  if (inferredApi && inferredApi !== heuristicApi) {
-    warnings.push(`target.api omitted; inferred api=${inferredApi} from recording for ${provider}/${model} (heuristic was ${heuristicApi})`);
-  }
+  const { api, apiSource } = resolveTargetApi(
+    t, { harness, provider, model, recorded: recordedContext, recordedSource: "recording" }, warnings,
+  );
   const dialect = resolveDialect({ dialect: t.dialect, api, provider, model, thinking });
-  if (thinking === "off" && modelHints(provider, model).alwaysOnThinking) {
-    warnings.push(`thinking=off requested for ${provider}/${model}, which requires reasoning enabled; the provider may reject or coerce it`);
-  }
-  if (dialect.kind === "signed_boundary" && /^google-/i.test(api)) {
-    warnings.push("synthetic tool calls carry no Gemini thoughtSignature; first live turn may fail on Gemini 3+");
-  }
+  warnings.push(...identityWarnings({ provider, model, thinking, shapeKind: dialect.kind, shapeApi: api }));
   const ctx: PluginContext = { cwd: req.cwd, api, provider, model, thinking, dialect: dialect.kind };
   const tailDialect = thinking === "off" ? "none" : dialect.kind;
 
@@ -272,7 +248,7 @@ export async function compileHistoricSlice(req: HistoricCompileRequest): Promise
     });
     tailReport = prepared.report;
     messages = prepared.messages;
-    if (!messages.length) throw new Error(`${slice.slice_id}: no complete turn survives up to ${endId}`);
+    if (!messages.length) throw new RetconError("INVALID_SLICE_SET", `${slice.slice_id}: no complete turn survives up to ${endId}`);
     recorded = messages.length;
     if (typeof messages[0].timestamp === "number") startMs = messages[0].timestamp;
   } else {
@@ -324,44 +300,25 @@ export async function compileHistoricSlice(req: HistoricCompileRequest): Promise
   if (unsnapshotted(slice).length) warnings.push(`dirty paths at snapshot time have no file_snapshots entry: ${unsnapshotted(slice).join(", ")}`);
 
   messages = await runHook(req.plugins, "messages", messages, ctx);
-  const integ = pairIntegrity(messages);
-  if (integ.orphanedResults.length || integ.danglingCalls.length) {
-    throw new RetconError(
-      "INTEGRITY_ERROR",
-      `pair integrity: orphaned results [${integ.orphanedResults.join(",")}], dangling calls [${integ.danglingCalls.join(",")}]`,
-    );
-  }
-  const sigIssues = signatureIntegrity(messages, { requireSignature: true });
-  if (sigIssues.length) {
-    throw new RetconError(
-      "INTEGRITY_ERROR",
-      `signature integrity: ${sigIssues.map((x) => `msg[${x.index}] ${x.api}: ${x.reason}`).join("; ")}`,
-    );
-  }
+  assertIntegrity(messages);
 
-  const emitter = resolveEmitter(t.harness);
-  const temp = !req.outDir;
-  const outDir = req.outDir ?? mkdtempSync(join(tmpdir(), "retcon-historic-"));
-  const emitted = await emitter.emit(messages, {
-    cwd: req.cwd, outDir, provider, model, thinking, startMs,
-    parentSession: piFile, register: req.register,
-    title: (req.goal ?? slice.slice_id).slice(0, 120),
+  const emitted = await emitSession(t.harness, messages, {
+    outDir: req.outDir, format, tmpPrefix: "retcon-historic-",
+    ctx: {
+      cwd: req.cwd, provider, model, thinking, startMs,
+      parentSession: piFile, register: req.register,
+      title: (req.goal ?? slice.slice_id).slice(0, 120),
+    },
   });
-  const dropFiles = temp && format === "jsonl" && !emitted.registered;
-  if (dropFiles) rmSync(outDir, { recursive: true, force: true });
 
   return {
     sliceId: slice.slice_id,
     mode,
-    harness: emitter.harness,
+    harness: emitted.harness,
     dialect: dialect.kind,
     api,
     apiSource,
-    ...(dropFiles ? {} : { path: emitted.path, fork: emitted.fork, source: emitted.source }),
-    ...(format === "jsonl" ? { jsonl: emitted.jsonl } : {}),
-    ...(emitted.sessionId ? { sessionId: emitted.sessionId } : {}),
-    ...(emitted.registered !== undefined ? { registered: emitted.registered } : {}),
-    ...(emitted.launch ? { launch: emitted.launch } : {}),
+    ...emitted.fields,
     thinking,
     asOf: { sha: slice.as_of.sha, basis: slice.as_of.basis },
     endTimestamp: slice.end_timestamp,
@@ -373,7 +330,7 @@ export async function compileHistoricSlice(req: HistoricCompileRequest): Promise
     ...(tailReport ? { tailReport } : {}),
     approxTokens: approxTokens(messages),
     messageCount: messages.length,
-    payloadSha256: sha256(messages.filter((m) => m.role === "toolResult").map((m) => JSON.stringify(m.content)).join("\n")),
+    payloadSha256: emitted.payloadSha256,
     warnings,
   };
 }

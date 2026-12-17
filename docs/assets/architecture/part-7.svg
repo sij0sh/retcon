@@ -3,7 +3,7 @@
 <desc id="d">7. Splice tail
 
 Source: src/splice.ts
-Touches: prepareTail, refreshTailReads, rebaseMessages
+Touches: prepareTail, refreshReads, rebaseMessages
 
 What it does. Carries the last N real rounds of a parent session after the synthetic prefix.
 
@@ -97,10 +97,10 @@ Why it matters. Continuations keep recent real work without orphaned tool result
 <text x="732.8" y="60.5" class="pt-teal mono" font-size="12">src/splice.ts</text>
 <rect x="42.0" y="86.0" width="97.2" height="23.5" rx="11.75" class="pill-neutral"/>
 <text x="52.0" y="101.0" class="pt-neutral mono" font-size="11.5">prepareTail</text>
-<rect x="147.2" y="86.0" width="132.2" height="23.5" rx="11.75" class="pill-neutral"/>
-<text x="157.2" y="101.0" class="pt-neutral mono" font-size="11.5">refreshTailReads</text>
-<rect x="287.4" y="86.0" width="118.2" height="23.5" rx="11.75" class="pill-neutral"/>
-<text x="297.4" y="101.0" class="pt-neutral mono" font-size="11.5">rebaseMessages</text>
+<rect x="147.2" y="86.0" width="104.2" height="23.5" rx="11.75" class="pill-neutral"/>
+<text x="157.2" y="101.0" class="pt-neutral mono" font-size="11.5">refreshReads</text>
+<rect x="259.4" y="86.0" width="118.2" height="23.5" rx="11.75" class="pill-neutral"/>
+<text x="269.4" y="101.0" class="pt-neutral mono" font-size="11.5">rebaseMessages</text>
 <rect x="42.0" y="125.5" width="257.3" height="220.0" rx="8" class="inset"/>
 <text x="56.0" y="148.5" class="label-accent" font-size="10.5">WHAT IT DOES</text>
 <text x="56.0" y="171.2" class="t m" font-size="13">Carries the last N real rounds of a</text>

@@ -5,6 +5,7 @@
 // (summary + kept entries), context edits, and LLM-role conversion. Keeps the synchronous exports.
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { RetconError } from "./errors.ts";
 
 export type Msg = Record<string, any>;
 
@@ -272,7 +273,7 @@ export function piAncestryComplete(sessionFile: string, entryId: string): boolea
 export function loadPiContext(sessionFile: string, entryId?: string): Msg[] {
   const body = readPiEntries(sessionFile);
   if (entryId !== undefined && !body.some((e) => e.id === entryId)) {
-    throw new Error(`entry ${entryId} not found in ${sessionFile}`);
+    throw new RetconError("INVALID_INPUT", `entry ${entryId} not found in ${sessionFile}`);
   }
   const contextEntries = buildContextEntries(body, entryId);
   const edits = new Map<string, any>();

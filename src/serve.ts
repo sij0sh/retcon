@@ -1,13 +1,11 @@
 // Stateless local HTTP bridge over compileSession(). No DB, no background state.
-//   POST /v1/compile  body: CompileRequest JSON ({cwd, checkpoint, target?, outDir?, format?, register?})
-//                     or a raw CuratedCheckpoint with x-retcon-{cwd,harness,api,provider,model,thinking,dialect,prefix-*,register} headers.
+//   POST /v1/compile  body: CompileRequest JSON ({cwd, checkpoint, target?, outDir?, format?, register?, tail?, ...})
 //   Accept: application/x-ndjson (or format "jsonl") → raw session JSONL; else JSON {path, fork, meta}.
 //   GET /healthz      → {ok:true}
 // Compiles read files and run baseline commands in `cwd`: bind to loopback only unless explicitly opted in.
 import { timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import { isRetconError, RetconError } from "./errors.ts";
-import type { ThinkingLevel } from "./manifest.ts";
 import { compileSession, type CompileRequest } from "./session.ts";
 
 const MAX_BODY = 4 * 1024 * 1024;
@@ -31,47 +29,23 @@ async function readBody(req: IncomingMessage): Promise<string> {
   return Buffer.concat(chunks).toString("utf8");
 }
 
-function toRequest(body: any, req: IncomingMessage): CompileRequest {
-  const h = (k: string) => {
-    const v = req.headers[`x-retcon-${k}`];
-    return Array.isArray(v) ? v[0] : v;
-  };
-  const register = h("register") === "true" || h("register") === "1" ? true : undefined;
-  if (body && typeof body === "object" && "checkpoint" in body) {
-    if (typeof body.cwd !== "string") throw new RetconError("INVALID_INPUT", "cwd required");
-    return {
-      cwd: body.cwd,
-      checkpoint: body.checkpoint,
-      target: body.target,
-      outDir: body.outDir,
-      format: body.format,
-      tail: body.tail,
-      tailPrune: body.tailPrune,
-      maxTailTokens: body.maxTailTokens,
-      refreshTailReads: body.refreshTailReads,
-      includeGitDiff: body.includeGitDiff,
-      parentSession: body.parentSession,
-      register: body.register ?? register,
-    };
-  }
-  const cwd = h("cwd");
-  if (!cwd) throw new RetconError("INVALID_INPUT", "x-retcon-cwd header required for raw checkpoint bodies");
+function toRequest(body: any): CompileRequest {
+  if (!body || typeof body !== "object" || Array.isArray(body)) throw new RetconError("INVALID_INPUT", "expected a JSON object body");
+  if (typeof body.cwd !== "string") throw new RetconError("INVALID_INPUT", "cwd required");
+  if (body.checkpoint === undefined) throw new RetconError("INVALID_INPUT", "checkpoint required");
   return {
-    cwd,
-    checkpoint: body,
-    target: {
-      harness: h("harness") as any,
-      api: h("api"),
-      provider: h("provider"),
-      model: h("model"),
-      thinking: h("thinking") as ThinkingLevel | undefined,
-      dialect: h("dialect"),
-      prefixThinking: h("prefix-thinking") as ThinkingLevel | undefined,
-      prefixApi: h("prefix-api"),
-      prefixProvider: h("prefix-provider"),
-      prefixModel: h("prefix-model"),
-    },
-    register,
+    cwd: body.cwd,
+    checkpoint: body.checkpoint,
+    target: body.target,
+    outDir: body.outDir,
+    format: body.format,
+    tail: body.tail,
+    tailPrune: body.tailPrune,
+    maxTailTokens: body.maxTailTokens,
+    refreshTailReads: body.refreshTailReads,
+    includeGitDiff: body.includeGitDiff,
+    parentSession: body.parentSession,
+    register: body.register,
   };
 }
 
@@ -113,7 +87,7 @@ export function createRetconServer(opts: RetconServerOptions = {}): Server {
       } catch (e) {
         throw new RetconError("INVALID_INPUT", "invalid JSON body", { cause: e });
       }
-      const creq = toRequest(body, req);
+      const creq = toRequest(body);
       const ndjson = (req.headers.accept ?? "").includes("application/x-ndjson") || creq.format === "jsonl";
       const result = await compileSession({
         ...creq,

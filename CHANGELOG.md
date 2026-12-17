@@ -2,6 +2,15 @@
 
 All notable changes to `@retcon/core` are documented in this file.
 
+## 0.2.1
+
+- One read refresher: `refreshReads(msgs, { cwd, runner?, signal?, commandTimeoutMs? })` (runner-backed, default Pi tools; skips reads before a later edit/write) replaces both `prune.ts:refreshReads(cwd, msgs)` and `splice.ts:refreshTailReads`. `CompileRequest.refreshTailReads` is unchanged. `retcon prune --refresh` now needs the Pi SDK (local fallback dropped).
+- `session.ts`/`historic.ts` share `resolveTargetApi`, `identityWarnings`, `assertIntegrity`, `emitSession` (no output change; with both thinking-off-on-always-on and Gemini warnings, the Gemini warning now precedes the thinkingless-prefix one).
+- CLI: `validate` resolves the checkpoint exactly like `compile` (shared `resolveCheckpointInput`, `planCompileFiles`: whole-target promotion, same budgets/config); `prune` stamps the parent's last assistant provider/model (else config) instead of hardcoded defaults; shared `targetFrom`/`outDirFrom`.
+- Errors: plugin hook failures (`EXECUTION_FAILED`, or the plugin's own `RetconError` code), missing Pi entry (`INVALID_INPUT`), non-native-eligible slice (`INVALID_INPUT`), empty native slice (`INVALID_SLICE_SET`), unpersisted Pi source (`EXECUTION_FAILED`) are now typed `RetconError`s (HTTP 4xx instead of 500); messages unchanged.
+- `serve`: JSON envelope only (`{ cwd, checkpoint, target?, … }`); the raw-checkpoint body with `x-retcon-*` headers is removed.
+- Public surface narrowed to the library API plus names used by known consumers (pi-graft, skill-lab, WoT bench). Dropped from `@retcon/core`: `compileSteps`, `renderTurn1`, `renderClosingAnchor`, `findGoalOverlappingInvariants`, `runHook`, `defaultCallId`, `historicText`, `formatReadWindow`, `repoPath`, `filePath`, `normalizeFileSpec`, `HEADER_LINES`, `DEFAULT_COMMAND_TIMEOUT_MS`, `DEFAULT_GIT_TIMEOUT_MS`, `configPath`, `lookupPiModelApi`, `DIALECTS`, `isPlaintextApi`, `isSignedApi`, `EMITTERS`, `resolveEmitter`, `buildLaunchSpec`, `toChatMessages`, `toClaudeEntries`, `claudeProjectSlug`, `claudeStoreDir`, `piStoreDir`, `editedPaths`, `lastThought`, `rebaseMessages`, `rounds`, `piAncestryComplete`, `detectSessionFormat`, `historicClosing`, `unsnapshotted`, `selectHistoricFiles`, and types `CompileStepsOptions`, `DialectContext`, `ThinkingPolicy`, `EmitContext`, `EmitResult`, `SessionEmitter`, `SelectHistoricFilesResult`. Unused module exports made private.
+
 ## 0.2.0
 
 Breaking cleanup (pre-1.0). pi-graft ≤0.3.1 pins `^0.1.39` and is unaffected; to upgrade it, drop `options.prompt_style: "plain"` from its checkpoint (output is otherwise byte-identical).

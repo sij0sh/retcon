@@ -105,8 +105,8 @@ test("pipeline: serve POST /v1/compile returns NDJSON and JSON meta", async () =
   try {
     const nd = await fetch(`${base}/v1/compile`, {
       method: "POST",
-      headers: { accept: "application/x-ndjson", "x-retcon-cwd": FIXTURE },
-      body: JSON.stringify(CP),
+      headers: { accept: "application/x-ndjson" },
+      body: JSON.stringify({ cwd: FIXTURE, checkpoint: CP }),
     });
     assert.equal(nd.status, 200);
     assert.match(nd.headers.get("content-type") ?? "", /x-ndjson/);
@@ -128,6 +128,9 @@ test("pipeline: serve POST /v1/compile returns NDJSON and JSON meta", async () =
       body: JSON.stringify({ cwd: FIXTURE, checkpoint: { ...CP, cites: [] } }),
     });
     assert.equal(bad.status, 400);
+    // Raw checkpoint bodies (former x-retcon-* header path) are rejected: JSON envelope only.
+    const raw = await fetch(`${base}/v1/compile`, { method: "POST", headers: { "x-retcon-cwd": FIXTURE }, body: JSON.stringify(CP) });
+    assert.equal(raw.status, 400);
     assert.equal((await fetch(`${base}/healthz`)).status, 200);
   } finally {
     server.close();

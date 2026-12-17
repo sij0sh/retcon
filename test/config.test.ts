@@ -4,7 +4,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import {
-  DEFAULT_COMMAND_TIMEOUT_MS,
   DEFAULT_MAX_READ_BYTES,
   DEFAULT_MAX_SINGLE_FILE_BYTES,
   DEFAULT_MODEL,
@@ -12,8 +11,9 @@ import {
   DEFAULT_THINKING,
   isRetconError,
   loadRetconConfig,
-  lookupPiModelApi,
 } from "../src/index.ts";
+import { DEFAULT_COMMAND_TIMEOUT_MS } from "../src/node-runner.ts";
+import { lookupPiModelApi } from "../src/config.ts";
 
 test("loadRetconConfig enforces precedence: env > config.json > pi settings > built-in defaults", () => {
   const base = mkdtempSync(join(tmpdir(), "retcon-cfg-"));

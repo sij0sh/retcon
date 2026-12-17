@@ -7,6 +7,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { DEFAULT_MODEL, DEFAULT_PROVIDER, DEFAULT_THINKING } from "../defaults.ts";
+import { RetconError } from "../errors.ts";
 import type { ThinkingLevel } from "../manifest.ts";
 import type { Msg } from "../prune.ts";
 import { buildLaunchSpec, type SessionEmitter } from "./types.ts";
@@ -14,7 +15,7 @@ import { buildLaunchSpec, type SessionEmitter } from "./types.ts";
 const CURRENT_SESSION_VERSION = 3;
 
 /** Pi's canonical per-cwd session store (`$PI_CODING_AGENT_DIR/sessions/<encoded-cwd>/`). */
-export function piStoreDir(cwd: string, env: NodeJS.ProcessEnv = process.env): string {
+function piStoreDir(cwd: string, env: NodeJS.ProcessEnv = process.env): string {
   const base = env.PI_CODING_AGENT_DIR?.trim() || join(homedir(), ".pi", "agent");
   const slug = `--${resolve(cwd).replace(/^[/\\]/, "").replace(/[/\\:]/g, "-")}--`;
   return join(base, "sessions", slug);
@@ -91,7 +92,7 @@ export function writeForkedSession(
   const hasConversation = entries.some(
     (e) => e.type === "message" && ["user", "assistant"].includes((e.message as Msg)?.role),
   );
-  if (!hasConversation) throw new Error("source session was not persisted");
+  if (!hasConversation) throw new RetconError("EXECUTION_FAILED", "source session was not persisted");
 
   // Backdate: leading metadata predates the first message; trailing (fork-boundary) metadata
   // follows the last, monotonic.
@@ -108,7 +109,7 @@ export function writeForkedSession(
     e.timestamp = new Date(ts).toISOString();
   }
   writeFileSync(source, entries.map((l) => JSON.stringify(l)).join("\n") + "\n");
-  if (!existsSync(source)) throw new Error("source session was not persisted");
+  if (!existsSync(source)) throw new RetconError("EXECUTION_FAILED", "source session was not persisted");
 
   const forkDir = opts.forkSessionDir ?? join(sessionDir, "fork");
   mkdirSync(forkDir, { recursive: true });

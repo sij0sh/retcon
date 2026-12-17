@@ -7,7 +7,7 @@ import type { SessionEmitter } from "./types.ts";
 const text = (content: CanonicalMessage[]) =>
   content.filter((c) => c.type === "text").map((c) => c.text).join("\n");
 
-export function toChatMessages(messages: CanonicalMessage[]): Record<string, unknown>[] {
+function toChatMessages(messages: CanonicalMessage[]): Record<string, unknown>[] {
   return messages.map((m) => {
     if (m.role === "user") return { role: "user", content: text(m.content) };
     if (m.role === "toolResult") return { role: "tool", tool_call_id: m.toolCallId, content: text(m.content) };

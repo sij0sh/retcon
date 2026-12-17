@@ -9,7 +9,7 @@ What it does. Stateless local server over compileSession(), default 127.0.0.1:74
 
 How it works.
 
-- Body: CompileRequest JSON or a raw checkpoint with x-retcon- headers.
+- Body: CompileRequest JSON (cwd + checkpoint, target, tail options).
 - Accept: application/x-ndjson returns session JSONL.
 - Bodies over 4 MiB get 413.
 
@@ -106,9 +106,9 @@ Why it matters. Lets non-Node harnesses compile sessions. It reads files and run
 <rect x="311.3" y="125.5" width="257.3" height="194.5" rx="8" class="inset"/>
 <text x="325.3" y="148.5" class="label-accent" font-size="10.5">HOW IT WORKS</text>
 <circle cx="328.3" cy="166.0" r="2.2" class="dot"/>
-<text x="337.3" y="171.2" class="t m" font-size="13">Body: <tspan class="c">CompileRequest</tspan> JSON or a</text>
-<text x="337.3" y="190.7" class="t m" font-size="13">raw checkpoint with <tspan class="c">x-retcon-*</tspan></text>
-<text x="337.3" y="210.2" class="t m" font-size="13">headers.</text>
+<text x="337.3" y="171.2" class="t m" font-size="13">Body: <tspan class="c">CompileRequest</tspan> JSON</text>
+<text x="337.3" y="190.7" class="t m" font-size="13">(<tspan class="c">cwd</tspan> + <tspan class="c">checkpoint</tspan>, <tspan class="c">target</tspan>,</text>
+<text x="337.3" y="210.2" class="t m" font-size="13">tail options).</text>
 <circle cx="328.3" cy="230.5" r="2.2" class="dot"/>
 <text x="337.3" y="235.7" class="t m" font-size="13"><tspan class="c">Accept:</tspan></text>
 <text x="337.3" y="255.2" class="t m" font-size="13"><tspan class="c">application/x-ndjson</tspan> returns</text>

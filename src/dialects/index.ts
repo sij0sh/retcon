@@ -4,10 +4,10 @@ import { isPlaintextApi, isSignedApi } from "./common.ts";
 import { instruct } from "./instruct.ts";
 import { plaintext } from "./plaintext.ts";
 import { signed } from "./signed.ts";
-import type { DialectKind, ThinkingPolicy } from "./types.ts";
+import type { ThinkingPolicy } from "./types.ts";
 
 export { isPlaintextApi, isSignedApi } from "./common.ts";
-export type { CanonicalMessage, DialectContext, DialectKind, ThinkingPolicy } from "./types.ts";
+export type { CanonicalMessage, DialectKind, ThinkingPolicy } from "./types.ts";
 
 /** Registry keyed by name and by kind ("deepseek" is a back-compat alias for "plaintext"). */
 export const DIALECTS: Record<string, ThinkingPolicy> = {

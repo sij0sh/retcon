@@ -45,7 +45,7 @@ const ALLOWED_KEYS = new Set([
   "commandTimeoutMs",
 ]);
 
-export function configPath(env: NodeJS.ProcessEnv = process.env): string {
+function configPath(env: NodeJS.ProcessEnv = process.env): string {
   if (env.RETCON_CONFIG?.trim()) return env.RETCON_CONFIG.trim();
   const xdg = env.XDG_CONFIG_HOME?.trim() || join(homedir(), ".config");
   return join(xdg, "retcon", "config.json");

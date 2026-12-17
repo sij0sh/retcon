@@ -4,13 +4,11 @@ import { messagesEmitter } from "./messages.ts";
 import { piEmitter } from "./pi.ts";
 import type { Harness, SessionEmitter } from "./types.ts";
 
-export type { EmitContext, EmitResult, Harness, LaunchSpec, SessionEmitter } from "./types.ts";
-export { buildLaunchSpec } from "./types.ts";
-export { toChatMessages } from "./messages.ts";
-export { piStoreDir, writeForkedSession } from "./pi.ts";
+export type { EmitContext, Harness, LaunchSpec, SessionEmitter } from "./types.ts";
+export { writeForkedSession } from "./pi.ts";
 export { claudeProjectSlug, claudeStoreDir, toClaudeEntries } from "./claude.ts";
 
-export const EMITTERS: Record<Harness, SessionEmitter> = {
+const EMITTERS: Record<Harness, SessionEmitter> = {
   pi: piEmitter,
   "claude-code": claudeCodeEmitter,
   messages: messagesEmitter,

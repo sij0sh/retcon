@@ -1,6 +1,7 @@
 // Compile-pipeline plugin hooks. Core knows only this interface; extension-specific logic
 // (ledgers, lineage, triggers, harness commands) lives in plugins and is never imported by core.
 import type { DialectKind } from "./dialects/index.ts";
+import { isRetconError, RetconError } from "./errors.ts";
 import type { TurnPlan } from "./ir.ts";
 import type { CuratedCheckpoint, ThinkingLevel } from "./manifest.ts";
 import type { Msg } from "./prune.ts";
@@ -37,7 +38,8 @@ export async function runHook<K extends "checkpoint" | "steps" | "messages">(
     try {
       v = await fn.call(p, v, ctx);
     } catch (e) {
-      throw new Error(`plugin ${p.name}.${hook}: ${e instanceof Error ? e.message : String(e)}`);
+      const message = `plugin ${p.name}.${hook}: ${e instanceof Error ? e.message : String(e)}`;
+      throw new RetconError(isRetconError(e) ? e.code : "EXECUTION_FAILED", message, { cause: e });
     }
   }
   return v;

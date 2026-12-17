@@ -37,7 +37,7 @@ export interface EmitContext {
   gitBranch?: string;
 }
 
-export interface EmitResult {
+interface EmitResult {
   /** Native session as newline-delimited JSON. */
   jsonl: string;
   /** Primary file written (Pi: the forked session). */

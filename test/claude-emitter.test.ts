@@ -3,17 +3,14 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import test from "node:test";
 import {
-  claudeProjectSlug,
-  claudeStoreDir,
   compileSession,
-  detectSessionFormat,
   inspectSession,
   isRetconError,
-  toClaudeEntries,
   type CuratedCheckpoint,
-  type EmitContext,
   type Msg,
 } from "../src/index.ts";
+import { claudeProjectSlug, claudeStoreDir, toClaudeEntries, type EmitContext } from "../src/emitters/index.ts";
+import { detectSessionFormat } from "../src/inspect.ts";
 import { FIXTURE, withEnv, withTempDir } from "./helpers.ts";
 
 const cp = (goal = "Fix rounding in money.js"): CuratedCheckpoint => ({

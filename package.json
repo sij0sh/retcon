@@ -1,6 +1,6 @@
 {
   "name": "@retcon/core",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "type": "module",
   "description": "Deterministic synthetic memory compiler for coding agent sessions.",
   "keywords": [

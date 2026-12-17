@@ -11,12 +11,12 @@ import {
   dropPairs,
   errorRetryIds,
   pairs,
-  refreshReads,
   supersededIds,
   uncitedIds,
   type Msg,
 } from "../src/prune.ts";
 import { compileSession } from "../src/session.ts";
+import { refreshReads } from "../src/splice.ts";
 import { FIXTURE, tmpDir, withTempDir } from "./helpers.ts";
 
 const ROOT = resolve(import.meta.dirname, "..");
@@ -87,15 +87,15 @@ test("prune: supersededIds drops earlier reads but never edit/write pairs; error
   }
 });
 
-test("prune: refreshReads updates stale toolResult content from live disk", async () => {
+test("refreshReads: default Pi runner re-reads stale toolResult content from live disk", async () => {
   await withTempDir("retcon-refresh-", async (tmp) => {
     mkdirSync(join(tmp, "src"), { recursive: true });
     writeFileSync(join(tmp, "src", "cache.js"), "REAL_CACHE_LINE\nsecond line\n");
     const msgs: Msg[] = makeCall("r1", "read", { path: "src/cache.js" }, false, "STALE_CONTENT");
-    const { messages, changed } = await refreshReads(tmp, msgs);
+    const { messages, changed } = await refreshReads(msgs, { cwd: tmp });
     assert.deepEqual(changed, ["src/cache.js"]);
     const resultMsg = messages.find((m) => m.role === "toolResult");
-    assert.ok(resultMsg!.content[0].text.includes("REAL_CACHE_LINE"));
+    assert.ok(resultMsg?.content[0].text.includes("REAL_CACHE_LINE"));
   });
 });
 

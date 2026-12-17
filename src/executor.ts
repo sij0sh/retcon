@@ -7,7 +7,7 @@ import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { relative, sep } from "node:path";
 import { RetconError } from "./errors.ts";
-import type { Call, LiveCall, RecordedCall, Step, TurnPlan } from "./ir.ts";
+import type { Call, RecordedCall, Step, TurnPlan } from "./ir.ts";
 import { repoPath, resolveContainedPath } from "./manifest.ts";
 import {
   buildCallSignal,
@@ -18,7 +18,7 @@ import {
   type WorkspaceRunner,
 } from "./node-runner.ts";
 
-export const DEFAULT_GIT_TIMEOUT_MS = 30_000;
+const DEFAULT_GIT_TIMEOUT_MS = 30_000;
 
 export interface PiRunnerOptions {
   /** Per-tool-call timeout in ms (default 60_000). A bash call's `args.timeout` (seconds) caps below this. */

@@ -1,8 +1,9 @@
-// Public library surface.
+// Public library surface. Internals (planner/renderer helpers, call ids, emitter registry, historic
+// rendering) stay module-private; import a source module directly only from this repo's tests.
 export { compileSession, CONTINUE_PROMPT, continuePromptFor, type CompileRequest, type CompileResult, type CompileTarget } from "./session.ts";
 export { DEFAULT_MODEL, DEFAULT_PROVIDER, DEFAULT_THINKING } from "./defaults.ts";
 export { isRetconError, RetconError, type RetconErrorCode } from "./errors.ts";
-export { configPath, loadRetconConfig, lookupPiModelApi, type ApiSource, type ResolvedRetconConfig, type RetconConfig } from "./config.ts";
+export { loadRetconConfig, type ApiSource, type ResolvedRetconConfig, type RetconConfig } from "./config.ts";
 export {
   contextToCheckpoint,
   type ContextAdapterOptions,
@@ -13,10 +14,7 @@ export {
 export {
   DEFAULT_MAX_READ_BYTES,
   DEFAULT_MAX_SINGLE_FILE_BYTES,
-  filePath,
-  HEADER_LINES,
   isBinaryFile,
-  normalizeFileSpec,
   resolveContainedPath,
   selectFiles,
   validateCheckpoint,
@@ -30,92 +28,30 @@ export {
   type SelectFilesResult,
   type ThinkingLevel,
 } from "./manifest.ts";
+export { gitState, type Call, type GitState, type LiveCall, type RecordedCall, type Step, type TurnPlan } from "./ir.ts";
 export {
-  compileSteps,
-  findGoalOverlappingInvariants,
-  gitState,
-  renderClosingAnchor,
-  renderTurn1,
-  type Call,
-  type CompileStepsOptions,
-  type GitState,
-  type LiveCall,
-  type RecordedCall,
-  type Step,
-  type TurnPlan,
-} from "./ir.ts";
-export {
-  DEFAULT_GIT_TIMEOUT_MS,
-  defaultCallId,
   executeSteps,
   gitSnapshotRunner,
-  historicText,
   piRunner,
   type ExecuteStepsOptions,
-  type GitSnapshotOptions,
   type ExecutedCall,
   type ExecutedTurn,
+  type GitSnapshotOptions,
   type PiRunnerOptions,
 } from "./executor.ts";
-export {
-  DEFAULT_COMMAND_TIMEOUT_MS,
-  formatReadWindow,
-  nodeRunner,
-  type NodeRunnerOptions,
-  type ToolOutcome,
-  type WorkspaceRunner,
-} from "./node-runner.ts";
-export {
-  apiFor,
-  DIALECTS,
-  isPlaintextApi,
-  isSignedApi,
-  resolveDialect,
-  type CanonicalMessage,
-  type DialectContext,
-  type DialectKind,
-  type ThinkingPolicy,
-} from "./dialects/index.ts";
-export {
-  EMITTERS,
-  buildLaunchSpec,
-  claudeProjectSlug,
-  claudeStoreDir,
-  piStoreDir,
-  resolveEmitter,
-  toChatMessages,
-  toClaudeEntries,
-  writeForkedSession,
-  type EmitContext,
-  type EmitResult,
-  type Harness,
-  type LaunchSpec,
-  type SessionEmitter,
-} from "./emitters/index.ts";
-export {
-  approxTokens,
-  dropPairs,
-  errorRetryIds,
-  pairs,
-  refreshReads,
-  supersededIds,
-  uncitedIds,
-  type Msg,
-  type Pair,
-} from "./prune.ts";
-export { loadPiContext, loadPiMessages, piAncestryComplete } from "./pi-loader.ts";
-export { detectSessionFormat, inspectSession, type InspectReport, type SessionFormat } from "./inspect.ts";
+export { nodeRunner, type NodeRunnerOptions, type ToolOutcome, type WorkspaceRunner } from "./node-runner.ts";
+export { apiFor, resolveDialect, type CanonicalMessage, type DialectKind } from "./dialects/index.ts";
+export { writeForkedSession, type Harness, type LaunchSpec } from "./emitters/index.ts";
+export { approxTokens, dropPairs, errorRetryIds, pairs, supersededIds, uncitedIds, type Msg, type Pair } from "./prune.ts";
+export { loadPiContext, loadPiMessages } from "./pi-loader.ts";
+export { inspectSession, type InspectReport, type SessionFormat } from "./inspect.ts";
 export { createRetconServer, type RetconServerOptions } from "./serve.ts";
-export { runHook, type PluginContext, type RetconPlugin } from "./plugins.ts";
+export type { PluginContext, RetconPlugin } from "./plugins.ts";
 export {
-  editedPaths,
   inferApiFor,
-  lastThought,
   pairIntegrity,
   prepareTail,
-  rebaseMessages,
-  refreshTailReads,
-  rounds,
+  refreshReads,
   signatureIntegrity,
   tailRounds,
   type PairIntegrity,
@@ -127,15 +63,11 @@ export {
 export {
   compileHistoricSlice,
   compileHistoricSliceSet,
-  historicClosing,
   historicPrompt,
-  selectHistoricFiles,
-  unsnapshotted,
   type HistoricCompileRequest,
   type HistoricCompileResult,
   type HistoricMode,
   type HistoricSetResult,
-  type SelectHistoricFilesResult,
 } from "./historic.ts";
 export {
   validateHistoricSliceSet,
