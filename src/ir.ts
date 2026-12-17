@@ -242,12 +242,23 @@ export function compileSteps(
     });
   }
 
-  // Turn 3 (optional): Real baseline test run. Carries brief thinking like Turns 2/4:
-  // official DeepSeek/Kimi thinking mode 400s on tool-call turns without `reasoning_content`.
-  if (cp.baseline_cmd) {
+  // Turn 3 (optional): baseline run, live (`baseline_cmd`) or replayed verbatim (`baseline_recorded`,
+  // never executed). Carries brief thinking like Turns 2/4: official DeepSeek/Kimi thinking mode
+  // 400s on tool-call turns without `reasoning_content`.
+  const rec = cp.baseline_recorded;
+  const baselineCall: Call | undefined = rec
+    ? {
+        tool: "bash",
+        args: { command: rec.command },
+        recorded: { content: rec.content, isError: rec.isError ?? (rec.exitCode ?? 0) !== 0 },
+      }
+    : cp.baseline_cmd
+      ? { tool: "bash", args: { command: cp.baseline_cmd } }
+      : undefined;
+  if (baselineCall) {
     steps.push({
       ...(useThink ? { think: "Running the baseline verification command." } : {}),
-      calls: [{ tool: "bash", args: { command: cp.baseline_cmd } }],
+      calls: [baselineCall],
       expectError: true,
     });
   }

@@ -100,11 +100,11 @@ try {
 | `prune` | Fork an existing Pi session without superseded reads and errored retries (`--refresh` re-reads disk) |
 | `validate` | Check a checkpoint, slice set or context packet |
 | `inspect` | Integrity report for a Pi, Claude Code or messages session |
-| `serve` | Local HTTP bridge, `POST /v1/compile` on `127.0.0.1:7433` |
+| `serve` | Local HTTP bridge, `POST /v1/compile` on `127.0.0.1:7433` (body `{cwd, checkpoint}` or `{cwd, context, contextOptions?}`) |
 
 <details><summary>Checkpoint fields and config</summary>
 
-Checkpoint (`schemas/curated-checkpoint.v2.json`): `task` (goal, targets, write_paths), `files` (paths or line slices), `baseline_cmd`, `verified_invariants`, `verified_pitfalls`, `primer` (diagnosis, hypotheses, decisions, edit_plan, dead_ends), `orient_think`, `closing_anchor`, `options` (read budgets). `task.write_paths` renders as a Turn-1 `Write scope` line. Full example: `schemas/fixtures/valid-full.json`.
+Checkpoint (`schemas/curated-checkpoint.v2.json`): `task` (goal, targets, write_paths), `files` (paths or line slices), `baseline_cmd` or `baseline_recorded` (captured run replayed verbatim as Turn 3, never executed; CLI `--baseline-recorded <file>`), `verified_invariants`, `verified_pitfalls`, `primer` (diagnosis, hypotheses, decisions, edit_plan, dead_ends), `orient_think`, `closing_anchor`, `options` (read budgets). `task.write_paths` renders as a Turn-1 `Write scope` line. Full example: `schemas/fixtures/valid-full.json`.
 
 Read budget: 48000 bytes total, 16000 per whole file; larger files become a 100-line header read.
 
@@ -114,7 +114,7 @@ Config precedence: CLI flags > `RETCON_*` env > `$XDG_CONFIG_HOME/retcon/config.
 
 ## Status & docs
 
-Pre-1.0 (`0.1.x`); the library API may change between patch releases.
+Pre-1.0 (`0.x`); the library API may change between patch releases.
 
 - [Architecture](docs/architecture.md): pipeline and module tour
 - [Changelog](CHANGELOG.md)

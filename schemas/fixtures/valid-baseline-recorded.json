@@ -1,0 +1,8 @@
+{
+  "schema_version": 2,
+  "task": { "goal": "Fix rounding in money.js" },
+  "recommended_thinking": "high",
+  "files": ["src/money.js"],
+  "baseline_recorded": { "command": "npm test", "content": "not ok 1 - rounds 1.005 to 101\n# fail 1", "exitCode": 1 },
+  "closing_anchor": { "say": "Baseline red. Next: fix rounding." }
+}

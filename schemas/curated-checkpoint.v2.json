@@ -6,6 +6,7 @@
   "type": "object",
   "additionalProperties": false,
   "required": ["schema_version", "task", "recommended_thinking", "files", "closing_anchor"],
+  "not": { "required": ["baseline_cmd", "baseline_recorded"] },
   "$defs": {
     "nonEmpty": { "type": "string", "minLength": 1 },
     "stringList": { "type": "array", "items": { "$ref": "#/$defs/nonEmpty" } },
@@ -80,6 +81,18 @@
       }
     },
     "baseline_cmd": { "$ref": "#/$defs/nonEmpty" },
+    "baseline_recorded": {
+      "description": "Pre-captured baseline run replayed verbatim as Turn 3 (never executed). Mutually exclusive with baseline_cmd. content: at most 64000 UTF-8 bytes (enforced by validateCheckpoint).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["command", "content"],
+      "properties": {
+        "command": { "$ref": "#/$defs/nonEmpty" },
+        "content": { "type": "string" },
+        "isError": { "type": "boolean" },
+        "exitCode": { "type": "integer" }
+      }
+    },
     "verified_invariants": { "$ref": "#/$defs/stringList" },
     "verified_pitfalls": { "$ref": "#/$defs/stringList" },
     "orient_think": { "type": "string" },

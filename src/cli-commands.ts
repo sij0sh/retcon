@@ -2,14 +2,14 @@ import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs, type ParseArgsOptionsConfig } from "node:util";
-import { contextToCheckpoint } from "./adapters/context.ts";
+import { contextToCheckpoint, trimBaselineTail } from "./adapters/context.ts";
 import type { ResolvedRetconConfig } from "./config.ts";
 import { writeForkedSession, type Harness } from "./emitters/index.ts";
 import { RetconError } from "./errors.ts";
 import { compileHistoricSliceSet, historicPrompt, type HistoricMode } from "./historic.ts";
 import { validateHistoricSliceSet } from "./historic-contract.ts";
 import { inspectSession } from "./inspect.ts";
-import { type CuratedCheckpoint, type ThinkingLevel, validateCheckpoint } from "./manifest.ts";
+import { type BaselineRecorded, type CuratedCheckpoint, type ThinkingLevel, validateCheckpoint } from "./manifest.ts";
 import { loadPiMessages } from "./pi-loader.ts";
 import { approxTokens, dropPairs, errorRetryIds, supersededIds, uncitedIds } from "./prune.ts";
 import { planCompileFiles } from "./session.ts";
@@ -89,10 +89,19 @@ export function resolveCheckpointInput(v: Record<string, any>, cfg: ResolvedRetc
     .split(",")
     .map((s: string) => s.trim())
     .filter(Boolean);
+  if (v.baseline !== undefined && v["baseline-recorded"] !== undefined) {
+    throw new RetconError("INVALID_INPUT", "Use either --baseline or --baseline-recorded, not both");
+  }
+  // Shape errors surface from validateCheckpoint (INVALID_CHECKPOINT) on every input path.
+  const baselineRecorded =
+    v["baseline-recorded"] !== undefined
+      ? (readJsonInput(v["baseline-recorded"], "--baseline-recorded") as BaselineRecorded)
+      : undefined;
   const adapterOpts = {
     thinking: (v.thinking as ThinkingLevel | undefined) ?? cfg.thinking,
     maxReadBytes: budget ?? cfg.maxReadBytes,
     maxSingleFileBytes: single ?? cfg.maxSingleFileBytes,
+    ...(baselineRecorded ? { baselineRecorded } : {}),
   };
 
   if (v["from-context"] !== undefined) {
@@ -108,7 +117,14 @@ export function resolveCheckpointInput(v: Record<string, any>, cfg: ResolvedRetc
   }
 
   if (v.checkpoint || (!process.stdin.isTTY && !v.goal)) {
-    const cp = validateCheckpoint(readJsonInput(v.checkpoint, "checkpoint"));
+    let cp = validateCheckpoint(readJsonInput(v.checkpoint, "checkpoint"));
+    if (baselineRecorded) {
+      // Flag replaces whatever baseline the checkpoint carried (cmd or recorded).
+      const { baseline_cmd: _drop, ...rest } = cp;
+      const content =
+        typeof baselineRecorded.content === "string" ? trimBaselineTail(baselineRecorded.content) : baselineRecorded.content;
+      cp = validateCheckpoint({ ...rest, baseline_recorded: { ...baselineRecorded, content } });
+    }
     if (!budget && !single) return cp;
     const options = {
       ...cp.options,
@@ -134,6 +150,8 @@ export function runValidate(rest: string[], cfg: ResolvedRetconConfig, usage: st
     slices: { type: "string" },
     "from-context": { type: "string" },
     goal: { type: "string" },
+    baseline: { type: "string" },
+    "baseline-recorded": { type: "string" },
     budget: { type: "string" },
     "max-single-file-bytes": { type: "string" },
     json: { type: "boolean", default: false },

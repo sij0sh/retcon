@@ -2,6 +2,17 @@
 
 All notable changes to `@retcon/core` are documented in this file.
 
+## 0.2.2
+
+Graph-kernel primitives (from `.agents/artifacts/tweaks.md`).
+
+- `baseline_recorded: { command, content, isError?, exitCode? }` (checkpoint + ContextPacket): captured baseline run replayed verbatim as the Turn-3 bash call (a `RecordedCall`; runner never sees it). `isError` defaults to `exitCode !== 0`. Turn 3 keeps its brief thinking line. Exclusive with `baseline_cmd`; content capped at `MAX_BASELINE_RECORDED_BYTES` (64000 UTF-8 bytes). Schema + fixtures updated.
+- `trimBaselineTail(content, maxBytes = 16_000)`: keeps the log tail behind a `[… N earlier bytes omitted]` line, UTF-8 safe. `contextToCheckpoint` applies it to recorded content (`maxBaselineBytes` option); new `baselineRecorded` option. Precedence: explicit option > packet; recorded > cmd; never both.
+- `mergeContextPackets(packets, { rangeGap = 5 })`: one packet from many (per graph node). Files in first-seen order, whole read subsumes slices, ranges/offset/limit coalesced within `rangeGap` lines, symbols/targets/write_paths/repo_map unioned, exact duplicate notes dropped (filtering stays in the adapter), last goal/repo, last `baseline_recorded` else last `baseline_cmd`.
+- CLI `--baseline-recorded <file>` on `compile`/`start`/`validate`: attaches to `--goal`/`--from-context` input, or replaces the baseline of a `--checkpoint`; with `--baseline` → `INVALID_INPUT`.
+- `serve`: body `{ cwd, context, contextOptions?, … }` runs `contextToCheckpoint` server-side; exactly one of `checkpoint`/`context` (else 400).
+- Exports: `mergeContextPackets`, `MergeContextOptions`, `trimBaselineTail`, `BaselineRecorded`, `MAX_BASELINE_RECORDED_BYTES`.
+
 ## 0.2.1
 
 - One read refresher: `refreshReads(msgs, { cwd, runner?, signal?, commandTimeoutMs? })` (runner-backed, default Pi tools; skips reads before a later edit/write) replaces both `prune.ts:refreshReads(cwd, msgs)` and `splice.ts:refreshTailReads`. `CompileRequest.refreshTailReads` is unchanged. `retcon prune --refresh` now needs the Pi SDK (local fallback dropped).

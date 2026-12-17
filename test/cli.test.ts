@@ -196,6 +196,39 @@ test("CLI compile --dry-run parity with compileSession: target promotion, omitte
   }
 });
 
+test("CLI --baseline-recorded: goal, --checkpoint (replaces baseline_cmd) and validate paths; conflicts with --baseline", () => {
+  const dir = mkdtempSync(join(tmpdir(), "retcon-cli-baseline-"));
+  try {
+    const rec = join(dir, "baseline.json");
+    writeFileSync(rec, JSON.stringify({ command: "npm test", content: "not ok 1 - money", exitCode: 1 }));
+    const cpFile = join(dir, "cp.json");
+    writeFileSync(cpFile, JSON.stringify({ ...JSON.parse(readFileSync(MINIMAL_CP, "utf8")), baseline_cmd: "exit 9" }));
+    const turn3 = (stdout: string) =>
+      stdout
+        .trim()
+        .split("\n")
+        .map((l) => JSON.parse(l))
+        .filter((l) => l.type === "message" && l.message.role === "toolResult" && l.message.content[0]?.text === "not ok 1 - money");
+    for (const input of [["--goal", "Fix rounding", "--files", "src/money.js"], ["--checkpoint", cpFile]]) {
+      const r = runCli(["compile", "--cwd", FIXTURE_REPO, ...input, "--baseline-recorded", rec, "--stdout"]);
+      assert.equal(r.status, 0, r.stderr);
+      assert.equal(turn3(r.stdout).length, 1, input.join(" "));
+      assert.equal(r.stdout.includes("exit 9"), false, "--checkpoint baseline_cmd replaced by the recorded run");
+    }
+    const v = runCli(["validate", "--cwd", FIXTURE_REPO, "--checkpoint", cpFile, "--baseline-recorded", rec, "--json"]);
+    assert.equal(v.status, 0, v.stderr);
+    const conflict = runCli(["compile", "--cwd", FIXTURE_REPO, "--goal", "x", "--baseline", "npm test", "--baseline-recorded", rec, "--stdout"]);
+    assert.equal(conflict.status, 2);
+    assert.match(conflict.stderr, /\[INVALID_INPUT\] Use either --baseline or --baseline-recorded/);
+    writeFileSync(rec, JSON.stringify({ command: "npm test" }));
+    const bad = runCli(["compile", "--cwd", FIXTURE_REPO, "--goal", "x", "--baseline-recorded", rec, "--stdout"]);
+    assert.equal(bad.status, 2);
+    assert.match(bad.stderr, /INVALID_CHECKPOINT.*baseline_recorded\.content: required/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("CLI --print-cmd prints the launch shell line for pi/claude-code and rejects messages", () => {
   const base = ["compile", "--cwd", FIXTURE_REPO, "--checkpoint", MINIMAL_CP];
   const claude = runCli([...base, "--harness", "claude-code", "--print-cmd"]);

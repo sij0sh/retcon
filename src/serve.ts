@@ -1,10 +1,12 @@
 // Stateless local HTTP bridge over compileSession(). No DB, no background state.
-//   POST /v1/compile  body: CompileRequest JSON ({cwd, checkpoint, target?, outDir?, format?, register?, tail?, ...})
+//   POST /v1/compile  body: CompileRequest JSON ({cwd, checkpoint | context (+ contextOptions?), target?, outDir?,
+//                     format?, register?, tail?, ...}); `context` is a ContextPacket run through contextToCheckpoint.
 //   Accept: application/x-ndjson (or format "jsonl") → raw session JSONL; else JSON {path, fork, meta}.
 //   GET /healthz      → {ok:true}
 // Compiles read files and run baseline commands in `cwd`: bind to loopback only unless explicitly opted in.
 import { timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type Server } from "node:http";
+import { contextToCheckpoint } from "./adapters/context.ts";
 import { isRetconError, RetconError } from "./errors.ts";
 import { compileSession, type CompileRequest } from "./session.ts";
 
@@ -32,10 +34,16 @@ async function readBody(req: IncomingMessage): Promise<string> {
 function toRequest(body: any): CompileRequest {
   if (!body || typeof body !== "object" || Array.isArray(body)) throw new RetconError("INVALID_INPUT", "expected a JSON object body");
   if (typeof body.cwd !== "string") throw new RetconError("INVALID_INPUT", "cwd required");
-  if (body.checkpoint === undefined) throw new RetconError("INVALID_INPUT", "checkpoint required");
+  const hasContext = body.context !== undefined;
+  if (hasContext === (body.checkpoint !== undefined)) {
+    throw new RetconError("INVALID_INPUT", "exactly one of checkpoint or context required");
+  }
+  if (body.contextOptions !== undefined && (!hasContext || typeof body.contextOptions !== "object")) {
+    throw new RetconError("INVALID_INPUT", "contextOptions requires a context body and must be an object");
+  }
   return {
     cwd: body.cwd,
-    checkpoint: body.checkpoint,
+    checkpoint: hasContext ? contextToCheckpoint(body.context, body.contextOptions ?? {}) : body.checkpoint,
     target: body.target,
     outDir: body.outDir,
     format: body.format,

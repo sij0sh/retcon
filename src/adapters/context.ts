@@ -1,5 +1,6 @@
 import { RetconError } from "../errors.ts";
 import {
+  type BaselineRecorded,
   type CuratedCheckpoint,
   type FileSpec,
   type RepoInfo,
@@ -33,18 +34,56 @@ export interface ContextPacket {
   pitfalls?: Array<string | { text: string; verified?: boolean }>;
   invariants?: Array<string | { text: string; authority?: string }>;
   baseline_cmd?: string;
+  /** Pre-captured baseline run (wins over `baseline_cmd`); content is tail-trimmed to `maxBaselineBytes`. */
+  baseline_recorded?: BaselineRecorded;
 }
 
 export interface ContextAdapterOptions {
   goal?: string;
   files?: string[];
+  /** Explicit baseline command; beats the packet's baseline fields. */
   baseline?: string;
+  /** Explicit recorded baseline; beats `baseline` and the packet's baseline fields. */
+  baselineRecorded?: BaselineRecorded;
+  /** Tail-trim cap for recorded baseline content (default 16_000 UTF-8 bytes). */
+  maxBaselineBytes?: number;
   thinking?: ThinkingLevel;
   maxReadBytes?: number;
   maxSingleFileBytes?: number;
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+
+const DEFAULT_BASELINE_TAIL_BYTES = 16_000;
+
+/**
+ * Keep the last `maxBytes` UTF-8 bytes of a baseline log (failures and summaries sit at the end),
+ * behind a `[… N earlier bytes omitted]` line counted inside the cap. Never splits a code point.
+ */
+export function trimBaselineTail(content: string, maxBytes = DEFAULT_BASELINE_TAIL_BYTES): string {
+  if (!Number.isInteger(maxBytes) || maxBytes <= 0) {
+    throw new RetconError("INVALID_INPUT", "trimBaselineTail: maxBytes must be a positive integer");
+  }
+  const buf = Buffer.from(content, "utf8");
+  if (buf.length <= maxBytes) return content;
+  const note = (n: number) => `[… ${n} earlier bytes omitted]\n`;
+  let start = buf.length - Math.max(0, maxBytes - Buffer.byteLength(note(buf.length)));
+  while (start < buf.length && (buf[start] & 0xc0) === 0x80) start++;
+  return note(start) + buf.subarray(start).toString("utf8");
+}
+
+/** Tolerant read of a packet's `baseline_recorded`: needs a non-empty command and string content. */
+function packetRecorded(raw: unknown): BaselineRecorded | undefined {
+  if (!isObj(raw) || typeof raw.command !== "string" || !raw.command.trim() || typeof raw.content !== "string") {
+    return undefined;
+  }
+  return {
+    command: raw.command.trim(),
+    content: raw.content,
+    ...(typeof raw.isError === "boolean" ? { isError: raw.isError } : {}),
+    ...(Number.isInteger(raw.exitCode) ? { exitCode: raw.exitCode as number } : {}),
+  };
+}
 
 function toFileSpecs(items: unknown, extraFiles: string[] = []): FileSpec[] {
   const out: FileSpec[] = [];
@@ -134,9 +173,14 @@ export function contextToCheckpoint(raw: unknown, opts: ContextAdapterOptions = 
   const writePaths = Array.isArray(raw.write_paths)
     ? raw.write_paths.filter((t): t is string => typeof t === "string" && Boolean(t.trim()))
     : undefined;
-  const baseline =
-    opts.baseline ??
-    (typeof raw.baseline_cmd === "string" && raw.baseline_cmd.trim() ? raw.baseline_cmd.trim() : undefined);
+  // Baseline precedence: explicit option > packet; recorded > cmd at the same level; never both.
+  const packetCmd = typeof raw.baseline_cmd === "string" && raw.baseline_cmd.trim() ? raw.baseline_cmd.trim() : undefined;
+  const explicit = opts.baselineRecorded !== undefined || opts.baseline !== undefined;
+  let recorded = explicit ? opts.baselineRecorded : packetRecorded(raw.baseline_recorded);
+  const baseline = recorded ? undefined : explicit ? opts.baseline : packetCmd;
+  if (recorded && typeof recorded.content === "string") {
+    recorded = { ...recorded, content: trimBaselineTail(recorded.content, opts.maxBaselineBytes) };
+  }
 
   const repoMap = isObj(raw.repo_map)
     ? {
@@ -164,6 +208,7 @@ export function contextToCheckpoint(raw: unknown, opts: ContextAdapterOptions = 
     files,
     ...(repoMap && (repoMap.symbols?.length || repoMap.tree_paths?.length) ? { repo_map: repoMap } : {}),
     ...(baseline ? { baseline_cmd: baseline } : {}),
+    ...(recorded ? { baseline_recorded: recorded } : {}),
     ...(invariants.length ? { verified_invariants: invariants } : {}),
     ...(pitfalls.length ? { verified_pitfalls: pitfalls } : {}),
     closing_anchor: {

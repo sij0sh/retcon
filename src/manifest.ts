@@ -46,6 +46,24 @@ export interface CheckpointPrimer {
   dead_ends?: string[];
 }
 
+/** Cap on `baseline_recorded.content` (UTF-8 bytes). */
+export const MAX_BASELINE_RECORDED_BYTES = 64_000;
+
+/**
+ * A baseline run captured elsewhere (e.g. a gate's failing test output), replayed verbatim as the
+ * Turn-3 bash call instead of re-running `baseline_cmd`. Never executed.
+ */
+export interface BaselineRecorded {
+  /** Command stamped on the Turn-3 bash toolCall (e.g. "npm test"). */
+  command: string;
+  /** Captured stdout/stderr, stamped verbatim as the Turn-3 toolResult text (<= 64_000 UTF-8 bytes). */
+  content: string;
+  /** Tool error flag; defaults to `exitCode !== 0` when `exitCode` is set, else false. */
+  isError?: boolean;
+  /** Process exit code (drives the default `isError`). */
+  exitCode?: number;
+}
+
 export interface CuratedCheckpoint {
   schema_version: 2;
   repo?: RepoInfo;
@@ -60,6 +78,8 @@ export interface CuratedCheckpoint {
   repo_map?: RepoMap;
   primer?: CheckpointPrimer;
   baseline_cmd?: string;
+  /** Mutually exclusive with `baseline_cmd`. */
+  baseline_recorded?: BaselineRecorded;
   verified_invariants?: string[];
   verified_pitfalls?: string[];
   orient_think?: string;
@@ -187,7 +207,7 @@ export function validateCheckpoint(raw: unknown): CuratedCheckpoint {
     "checkpoint",
     [
       "schema_version", "repo", "task", "recommended_thinking", "files", "repo_map", "primer", "baseline_cmd",
-      "verified_invariants", "verified_pitfalls", "orient_think", "closing_anchor", "options",
+      "baseline_recorded", "verified_invariants", "verified_pitfalls", "orient_think", "closing_anchor", "options",
     ],
     ["schema_version", "task", "recommended_thinking", "files", "closing_anchor"],
   );
@@ -257,6 +277,19 @@ export function validateCheckpoint(raw: unknown): CuratedCheckpoint {
     }
   }
   str(cp.baseline_cmd, "baseline_cmd", true);
+  if (cp.baseline_recorded !== undefined) {
+    const b = obj(cp.baseline_recorded, "baseline_recorded", ["command", "content", "isError", "exitCode"], ["command", "content"]);
+    if (b) {
+      str(b.command, "baseline_recorded.command", true);
+      str(b.content, "baseline_recorded.content");
+      if (typeof b.content === "string" && Buffer.byteLength(b.content, "utf8") > MAX_BASELINE_RECORDED_BYTES) {
+        errs.push(`baseline_recorded.content: exceeds ${MAX_BASELINE_RECORDED_BYTES} bytes`);
+      }
+      if (b.isError !== undefined && typeof b.isError !== "boolean") errs.push("baseline_recorded.isError: expected boolean");
+      if (b.exitCode !== undefined && !Number.isInteger(b.exitCode)) errs.push("baseline_recorded.exitCode: expected integer");
+    }
+    if (cp.baseline_cmd !== undefined) errs.push("baseline_recorded: specify either baseline_cmd or baseline_recorded, not both");
+  }
   list(cp.verified_invariants, "verified_invariants");
   list(cp.verified_pitfalls, "verified_pitfalls");
   str(cp.orient_think, "orient_think");

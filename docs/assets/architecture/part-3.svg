@@ -11,7 +11,7 @@ How it works.
 
 - Turn 1: user goal and verified invariants.
 - Turn 2: git status/log, optional bounded git diff (12000 bytes default), file reads.
-- Turn 3: optional baseline_cmd.
+- Turn 3: optional baseline, run (baseline_cmd) or replayed (baseline_recorded).
 - Last: closing anchor, always a completed assistant turn.
 - steps plugins may add recorded (never run) calls.
 
@@ -117,7 +117,7 @@ Why it matters. Keeping planning pure makes the output deterministic and testabl
 <text x="337.3" y="235.7" class="t m" font-size="13">bounded <tspan class="c">git diff</tspan> (12000 bytes</text>
 <text x="337.3" y="255.2" class="t m" font-size="13">default), file reads.</text>
 <circle cx="328.3" cy="275.5" r="2.2" class="dot"/>
-<text x="337.3" y="280.6" class="t m" font-size="13">Turn 3: optional <tspan class="c">baseline_cmd</tspan>.</text>
+<text x="337.3" y="280.6" class="t m" font-size="13">Turn 3: baseline, run or replayed.</text>
 <circle cx="328.3" cy="301.0" r="2.2" class="dot"/>
 <text x="337.3" y="306.1" class="t m" font-size="13">Last: closing anchor, always a</text>
 <text x="337.3" y="325.6" class="t m" font-size="13">completed assistant turn.</text>

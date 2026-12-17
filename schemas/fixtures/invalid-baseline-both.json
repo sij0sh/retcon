@@ -1,0 +1,9 @@
+{
+  "schema_version": 2,
+  "task": { "goal": "Fix rounding in money.js" },
+  "recommended_thinking": "low",
+  "files": [],
+  "baseline_cmd": "npm test",
+  "baseline_recorded": { "command": "npm test", "content": "ok" },
+  "closing_anchor": { "say": "Context loaded." }
+}

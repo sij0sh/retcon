@@ -6,18 +6,22 @@ export { isRetconError, RetconError, type RetconErrorCode } from "./errors.ts";
 export { loadRetconConfig, type ApiSource, type ResolvedRetconConfig, type RetconConfig } from "./config.ts";
 export {
   contextToCheckpoint,
+  trimBaselineTail,
   type ContextAdapterOptions,
   type ContextFileItem,
   type ContextPacket,
   type ContextRange,
 } from "./adapters/context.ts";
+export { mergeContextPackets, type MergeContextOptions } from "./adapters/merge.ts";
 export {
   DEFAULT_MAX_READ_BYTES,
   DEFAULT_MAX_SINGLE_FILE_BYTES,
   isBinaryFile,
+  MAX_BASELINE_RECORDED_BYTES,
   resolveContainedPath,
   selectFiles,
   validateCheckpoint,
+  type BaselineRecorded,
   type CheckpointPrimer,
   type CuratedCheckpoint,
   type FileSlice,

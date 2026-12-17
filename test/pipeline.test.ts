@@ -128,6 +128,23 @@ test("pipeline: serve POST /v1/compile returns NDJSON and JSON meta", async () =
       body: JSON.stringify({ cwd: FIXTURE, checkpoint: { ...CP, cites: [] } }),
     });
     assert.equal(bad.status, 400);
+    // ContextPacket body (graph kernels): adapter runs server-side; recorded baseline replayed, never run.
+    const ctx = await fetch(`${base}/v1/compile`, {
+      method: "POST",
+      headers: { accept: "application/x-ndjson" },
+      body: JSON.stringify({
+        cwd: FIXTURE,
+        context: { goal: "Fix rounding", files: ["src/money.js"], baseline_recorded: { command: "npm test", content: "not ok 1", exitCode: 1 } },
+        contextOptions: { maxReadBytes: 8_000 },
+      }),
+    });
+    assert.equal(ctx.status, 200);
+    const ctxMsgs = messagesOf(parseJsonl(await ctx.text()));
+    assert.ok(ctxMsgs.some((m) => m.role === "toolResult" && m.isError && m.content[0].text === "not ok 1"));
+    for (const body of [{ cwd: FIXTURE, checkpoint: CP, context: { goal: "x" } }, { cwd: FIXTURE }, { cwd: FIXTURE, checkpoint: CP, contextOptions: {} }]) {
+      const r = await fetch(`${base}/v1/compile`, { method: "POST", body: JSON.stringify(body) });
+      assert.equal(r.status, 400, JSON.stringify(body));
+    }
     // Raw checkpoint bodies (former x-retcon-* header path) are rejected: JSON envelope only.
     const raw = await fetch(`${base}/v1/compile`, { method: "POST", headers: { "x-retcon-cwd": FIXTURE }, body: JSON.stringify(CP) });
     assert.equal(raw.status, 400);
@@ -370,4 +387,33 @@ test("compile: post-budget closing manifest lists whole/sliced/omitted files and
   assert.doesNotMatch(text, /- src\/t0\.ts:/);
   assert.match(text, /- src\/big\.ts: v100\(101-101\)/);
   assert.match(text, /- src\/t5\.ts: v5\(1-1\)/);
+});
+
+test("baseline_recorded: Turn 3 replays verbatim (runner never runs it), isError from exitCode, thinking kept", async () => {
+  const ran: string[] = [];
+  const runner = {
+    execute: async (c: { tool: string; args: Record<string, unknown> }) => {
+      ran.push(String(c.args.command ?? c.args.path));
+      return { content: [{ type: "text" as const, text: "live" }], isError: false };
+    },
+  };
+  const { baseline_cmd: _cmd, ...base } = CP;
+  const turn3 = async (recorded: NonNullable<CuratedCheckpoint["baseline_recorded"]>, thinking: "low" | "off" = "low") => {
+    const r = await compileSession({ cwd: FIXTURE, checkpoint: { ...base, baseline_recorded: recorded }, format: "jsonl", runner, target: { thinking } });
+    const msgs = messagesOf(parseJsonl(r.jsonl ?? ""));
+    const i = msgs.findIndex((m) => m.role === "assistant" && m.content.some((c: any) => c.type === "toolCall" && c.arguments.command === recorded.command));
+    return { call: msgs[i], result: msgs[i + 1] };
+  };
+  const red = await turn3({ command: "npm test", content: "not ok 1 - rounds", exitCode: 1 });
+  assert.deepEqual([red.result.role, red.result.isError, red.result.content[0].text], ["toolResult", true, "not ok 1 - rounds"]);
+  assert.ok(red.call.content.some((c: any) => c.type === "thinking" && /baseline/.test(c.thinking)), "Turn 3 keeps brief thinking (DeepSeek/Kimi)");
+  assert.equal((await turn3({ command: "npm test", content: "ok", exitCode: 1, isError: false })).result.isError, false);
+  assert.equal((await turn3({ command: "npm test", content: "ok" })).result.isError, false);
+  const off = await turn3({ command: "npm test", content: "ok" }, "off");
+  assert.equal(off.call.content.some((c: any) => c.type === "thinking"), false);
+  assert.equal(ran.includes("npm test"), false, "recorded baseline never reaches the runner");
+  await assert.rejects(
+    compileSession({ cwd: FIXTURE, checkpoint: { ...CP, baseline_recorded: { command: "npm test", content: "ok" } }, format: "jsonl", runner }),
+    /specify either baseline_cmd or baseline_recorded/,
+  );
 });

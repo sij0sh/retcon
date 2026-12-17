@@ -30,6 +30,7 @@ const USAGE = `retcon v${PKG.version} — deterministic synthetic session compil
 
 Usage:
   retcon compile  --cwd <dir> [--checkpoint <file> | --from-context <file|-> | --goal <text> --files a,b] [options]
+                  [--baseline <cmd> | --baseline-recorded <file: {command, content, exitCode?, isError?}>]
   retcon start    --cwd <dir> [same options as compile; launches the harness session via its launch spec]
   retcon historic --cwd <dir> [--slices <file> | stdin] [--slice-id <id>] [--mode auto|native|synthetic] [options]
   retcon prune    <session.jsonl> --cwd <dir> [--out-dir <dir>] [--refresh] [--keep-paths a,b] [--json]
@@ -48,6 +49,7 @@ const COMPILE_OPTS: ParseArgsOptionsConfig = {
   goal: { type: "string" },
   files: { type: "string" },
   baseline: { type: "string" },
+  "baseline-recorded": { type: "string" },
   budget: { type: "string" },
   "max-single-file-bytes": { type: "string" },
   "prefix-thinking": { type: "string" },
